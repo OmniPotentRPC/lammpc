@@ -156,7 +156,7 @@ if get_option('with_tests')
   )
   howto_c_snippets_src = custom_target(
     'howto-c-snippets-src',
-    input: 'docs/how-to.md',
+    input: 'docs/orgmode/how-to.org',
     output: 'test_docs_api_snippets.c',
     command: [
       python,

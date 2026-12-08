@@ -3,6 +3,8 @@
 > C ABI for evaluating LAMMPS interaction models in process using flat Cap'n Proto messages from `potentials-schema`.
 
 - Repository: https://github.com/OmniPotentRPC/lammpc
+- Documentation: https://omnipotentrpc.github.io/lammpc/
+- Full single-file corpus: https://omnipotentrpc.github.io/lammpc/llms-full.txt
 - Wire schema: https://github.com/OmniPotentRPC/potentials-schema (`schema/Potentials.capnp`)
 - Minimum-image geometry: https://github.com/lode-org/minimage
 
@@ -21,9 +23,10 @@
 
 ## Documentation
 
-- [Getting Started](docs/getting-started.md)
-- [How to Use Sessions](docs/how-to.md)
-- [Design Explanation](docs/explanation.md)
-- [C API Reference](docs/reference.md)
-- [Hard Boundary Design](docs/hard-boundary.org)
-- [Unconstrained NVE Design](docs/unconstrained-nve.org)
+- [Overview](docs/orgmode/index.org)
+- [Getting Started](docs/orgmode/getting-started.org)
+- [How to Use Sessions](docs/orgmode/how-to.org)
+- [Design Explanation](docs/orgmode/explanation.org)
+- [C API Reference](docs/orgmode/reference.org)
+- [Hard Boundary Design](docs/orgmode/hard-boundary.org)
+- [Unconstrained NVE Design](docs/orgmode/unconstrained-nve.org)

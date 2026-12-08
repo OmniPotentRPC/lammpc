@@ -13,8 +13,9 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SOURCES = [ROOT / "README.md", *sorted((ROOT / "docs").glob("*"))]
+SOURCES = [ROOT / "README.md", *sorted((ROOT / "docs" / "orgmode").rglob("*.org"))]
 MARKDOWN_LINK = re.compile(r"\[[^\]]+\]\(([^)]+)\)")
+ORG_LINK = re.compile(r"\[\[([^\]]+?)\](?:\[[^\]]*\])?\]")
 BARE_URL = re.compile(r"https?://[^\s>)\]]+")
 DOI_URL = re.compile(r"https://doi\.org/(10\.[0-9]{4,9}/[^\s>)\]]+)")
 
@@ -38,7 +39,8 @@ def request(url: str) -> bytes:
 
 
 def check_local(source: Path, target: str) -> None:
-    path_text = urllib.parse.unquote(target.split("#", 1)[0])
+    cleaned = target[len("file:") :] if target.startswith("file:") else target
+    path_text = urllib.parse.unquote(cleaned.split("#", 1)[0])
     if not path_text:
         return
     candidate = (source.parent / path_text).resolve()
@@ -56,6 +58,7 @@ def main() -> int:
             continue
         text = source.read_text(encoding="utf-8")
         targets = set(MARKDOWN_LINK.findall(text))
+        targets.update(ORG_LINK.findall(text))
         targets.update(BARE_URL.findall(text))
         for target in targets:
             if target.startswith(("http://", "https://")):
