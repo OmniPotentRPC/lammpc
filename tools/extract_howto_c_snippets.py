@@ -22,7 +22,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-FRAGMENT_PAGES = frozenset({"how-to.md"})
+FRAGMENT_PAGES = frozenset({"how-to.org"})
 
 SESSION_DECL_RE = re.compile(r"\bLammpcSession\s*\*\s*session\b")
 OUTPUT_DECL_RE = re.compile(r"\bvoid\s*\*\s*output\b")
@@ -229,8 +229,7 @@ def render_c(input_path: Path, blocks: list[tuple[int, str]]) -> str:
 
 def doc_pages(root: Path) -> list[Path]:
     pages = [root / "README.md"]
-    for pattern in ("*.md", "*.org"):
-        pages.extend(sorted((root / "docs").glob(pattern)))
+    pages.extend(sorted((root / "docs" / "orgmode").rglob("*.org")))
     return pages
 
 

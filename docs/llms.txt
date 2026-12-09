@@ -1,0 +1,32 @@
+# lammpc
+
+> C ABI for evaluating LAMMPS interaction models in process using flat Cap'n Proto messages from `potentials-schema`.
+
+- Repository: https://github.com/OmniPotentRPC/lammpc
+- Documentation: https://omnipotentrpc.github.io/lammpc/
+- Full single-file corpus: https://omnipotentrpc.github.io/lammpc/llms-full.txt
+- Wire schema: https://github.com/OmniPotentRPC/potentials-schema (`schema/Potentials.capnp`)
+- Minimum-image geometry: https://github.com/lode-org/minimage
+
+## Capabilities
+
+- Persistent LAMMPS sessions for repeated energy/force evaluation without subprocess startup overhead.
+- Projected Langevin dynamics and unconstrained NVE dynamics.
+- Host callbacks for hard boundary conditions (`include/lammpc_boundary.h`).
+- Supports LAMMPS `metal` units (`real` units are explicitly rejected).
+
+## Public Headers
+
+- `include/lammpc.h`: Core C ABI session lifecycle, energy/force evaluation, and error reporting.
+- `include/lammpc_boundary.h`: Hard-boundary host callback interface.
+- `include/lammpc_features.h`: Compile-time feature flags (stub vs embedded LAMMPS).
+
+## Documentation
+
+- [Overview](docs/orgmode/index.org)
+- [Getting Started](docs/orgmode/getting-started.org)
+- [How to Use Sessions](docs/orgmode/how-to.org)
+- [Design Explanation](docs/orgmode/explanation.org)
+- [C API Reference](docs/orgmode/reference.org)
+- [Hard Boundary Design](docs/orgmode/hard-boundary.org)
+- [Unconstrained NVE Design](docs/orgmode/unconstrained-nve.org)

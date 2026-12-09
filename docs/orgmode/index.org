@@ -1,0 +1,25 @@
+#+TITLE: lammpc
+#+OPTIONS: toc:nil num:nil
+
+=lammpc= is a C ABI for evaluating LAMMPS interaction models in process using
+flat Cap'n Proto messages from
+[[https://github.com/OmniPotentRPC/potentials-schema][potentials-schema]].
+The library provides persistent sessions, projected Langevin dynamics,
+unconstrained NVE dynamics, and host callbacks for hard boundaries.
+
+=lammpc= currently supports LAMMPS =metal= units only. A =LammpsParams= message
+that requests =real= units is rejected. See the
+[[file:reference.org][C API reference]] before preparing inputs.
+
+#+begin_export rst
+.. toctree::
+   :maxdepth: 2
+   :caption: Documentation
+
+   getting-started
+   how-to
+   explanation
+   reference
+   hard-boundary
+   unconstrained-nve
+#+end_export

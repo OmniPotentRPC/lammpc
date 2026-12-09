@@ -8,19 +8,23 @@ unconstrained NVE dynamics, and host callbacks for hard boundaries.
 
 lammpc currently supports LAMMPS `metal` units only. A `LammpsParams` message
 that requests `real` units is rejected. See the
-[unit reference](docs/reference.md#units) before preparing inputs.
+[unit reference](docs/orgmode/reference.org) before preparing inputs.
 
 ## Documentation
 
-The documentation follows four task and information types.
+The documentation follows four task and information types, authored in Org-mode
+under `docs/orgmode/`.
 
 | Need | Page |
 | --- | --- |
-| Build and run the first program | [Getting started](docs/getting-started.md) |
-| Evaluate forces or run dynamics | [How to use sessions](docs/how-to.md) |
-| Understand the design and algorithms | [Design explanation](docs/explanation.md) |
-| Look up units, errors, and functions | [C API reference](docs/reference.md) |
+| Build and run the first program | [Getting started](docs/orgmode/getting-started.org) |
+| Evaluate forces or run dynamics | [How to use sessions](docs/orgmode/how-to.org) |
+| Understand the design and algorithms | [Design explanation](docs/orgmode/explanation.org) |
+| Look up units, errors, and functions | [C API reference](docs/orgmode/reference.org) |
+| Hard boundary host callback ABI | [Hard boundary ABI](docs/orgmode/hard-boundary.org) |
+| Unconstrained NVE integration | [Unconstrained NVE](docs/orgmode/unconstrained-nve.org) |
 
+Build the Org-mode Sphinx HTML manual with `uv run --script docs/build.py --output build-docs/site`.
 The generated Doxygen reference is built from `include/lammpc.h`,
 `include/lammpc_boundary.h`, and `include/lammpc_features.h`.
 
