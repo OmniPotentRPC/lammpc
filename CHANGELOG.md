@@ -2,6 +2,12 @@
 
 All notable changes are recorded here before a release.
 
+## 0.2.1 (2026-12-08)
+
+### Documentation
+
+* Added Org-mode Sphinx documentation build, `robots.txt`, and `llms.txt` SEO assets.
+* SHA-pinned GitHub Actions workflows and added supply-chain pin verification.
 ## 0.2.0 (2026-11-22)
 
 ### Added
