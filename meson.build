@@ -15,8 +15,8 @@ schema_wrap_version = run_command(
   python,
   [
     '-c',
-    'import re, sys; print(re.search(r"directory = potentials-schema-([0-9.]*[0-9])", open(sys.argv[1]).read()).group(1))',
-    meson.current_source_dir() / 'subprojects/potentials-schema.wrap',
+    'import re, sys; print("rgconf@" + re.search(r"directory = rgconf-([0-9a-f]+)", open(sys.argv[1]).read()).group(1))',
+    meson.current_source_dir() / 'subprojects/rgconf-schema.wrap',
   ],
   check: true,
 ).stdout().strip()
@@ -40,12 +40,16 @@ capnp = find_program('capnp')
 capnp_c_project = subproject('c-capnproto', default_options: ['b_sanitize=none'])
 capnp_c_dep = capnp_c_project.get_variable('capnp_c_dep')
 capnpc_c = capnp_c_project.get_variable('capnpc_c')
-# Canonical contract pinned via subprojects/potentials-schema.wrap; the
-# vendored schema/Potentials.capnp must stay byte-identical (schema-sync test).
-potentials_schema_proj = subproject('potentials-schema')
-potentials_schema_canonical = potentials_schema_proj.get_variable('potentials_capnp_file')
+# Canonical contract pinned via subprojects/rgconf-schema.wrap. The
+# vendored schema/Potentials.capnp and schema/common.capnp must stay
+# byte-identical (schema-sync-potential and schema-sync-common).
+rgconf_schema = subproject('rgconf-schema', required: get_option('schema_sync'))
+rgconf_schema_found = rgconf_schema.found()
+if rgconf_schema_found
+  rgconf_potential_capnp = rgconf_schema.get_variable('potential_capnp_file')
+  rgconf_common_capnp = rgconf_schema.get_variable('common_capnp_file')
+endif
 subdir('schema')
-potentials_capnp_c_dep = declare_dependency(sources: potentials_capnp_c)
 lammpc_params_sources = ['src/lammpc_params.c', potentials_capnp_c_src]
 lammpc_params_deps = [capnp_c_dep, potentials_capnp_c_dep]
 lammpc_params_includes = [include_directories('schema')]

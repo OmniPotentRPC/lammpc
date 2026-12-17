@@ -1,6 +1,13 @@
 #pragma once
 
+/* Avoid C tag collision between lammpc.h's public LammpcMdConfig /
+ * LammpcPlaneCoordinates ABI structs and the generated c-capnproto schema types
+ * from rgconf's potential.capnp. */
+#define LammpcPlaneCoordinates CapnpLammpcPlaneCoordinates
+#define LammpcMdConfig CapnpLammpcMdConfig
 #include "Potentials.capnp.h"
+#undef LammpcMdConfig
+#undef LammpcPlaneCoordinates
 
 #include <stddef.h>
 

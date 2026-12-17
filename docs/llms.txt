@@ -1,11 +1,11 @@
 # lammpc
 
-> C ABI for evaluating LAMMPS interaction models in process using flat Cap'n Proto messages from `potentials-schema`.
+> C ABI for evaluating LAMMPS interaction models in process using flat Cap'n Proto messages from `rgconf`.
 
 - Repository: https://github.com/OmniPotentRPC/lammpc
 - Documentation: https://omnipotentrpc.github.io/lammpc/
 - Full single-file corpus: https://omnipotentrpc.github.io/lammpc/llms-full.txt
-- Wire schema: https://github.com/OmniPotentRPC/potentials-schema (`schema/Potentials.capnp`)
+- Wire schema: https://github.com/OmniPotentRPC/rgconf (`crates/rgconf-core/schema/potential.capnp`)
 - Minimum-image geometry: https://github.com/lode-org/minimage
 
 ## Capabilities

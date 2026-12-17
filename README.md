@@ -2,7 +2,7 @@
 
 lammpc is a C ABI for evaluating LAMMPS interaction models in process. It
 uses flat Cap'n Proto messages from
-[potentials-schema](https://github.com/OmniPotentRPC/potentials-schema).
+[rgconf](https://github.com/OmniPotentRPC/rgconf) (`potential.capnp` and `common.capnp`).
 The library provides persistent sessions, projected Langevin dynamics,
 unconstrained NVE dynamics, and host callbacks for hard boundaries.
 
