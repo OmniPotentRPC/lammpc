@@ -2,6 +2,12 @@
 
 All notable changes are recorded here before a release.
 
+## 0.2.2 (2026-12-17)
+
+### Build System
+
+* Switched the Cap'n Proto schema wrap from `potentials-schema` to `rgconf` v0.4.0.
+
 ## 0.2.1 (2026-12-08)
 
 ### Documentation
