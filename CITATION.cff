@@ -17,6 +17,7 @@ version: 0.2.2
 date-released: "2026-12-17"
 license: MIT
 repository-code: "https://github.com/OmniPotentRPC/lammpc"
+url: "https://omnipotentrpc.github.io/lammpc"
 keywords:
   - LAMMPS
   - C ABI
