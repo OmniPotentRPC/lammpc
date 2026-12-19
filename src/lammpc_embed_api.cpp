@@ -16,6 +16,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <exception>
 #include <limits>
 #include <sstream>
 #include <string>
@@ -35,6 +36,7 @@ LammpcResult fail_result(const char *message) {
   const std::string text = message ? message : "";
   store_error(text);
   LammpcResult r;
+  std::memset(&r, 0, sizeof(r));
   r.ok = 0;
   r.energy_h = 0.0;
   std::snprintf(r.message, sizeof(r.message), "%s", text.c_str());
@@ -198,7 +200,10 @@ bool boundary_is_fully_periodic(const std::string &boundary) {
 std::vector<double> fold_far_images(const std::string &boundary,
                                     const double *cell_ang, size_t n_atoms,
                                     const double *positions_ang) {
-  std::vector<double> folded(positions_ang, positions_ang + n_atoms * 3u);
+  std::vector<double> folded;
+  if (n_atoms == 0)
+    return folded;
+  folded.assign(positions_ang, positions_ang + n_atoms * 3u);
 
   std::istringstream tokens(boundary);
   std::string flag[3];
@@ -380,7 +385,12 @@ int mass_for_type(const DecodedParams &params, size_t type_index, double *mass) 
   if (!mass)
     return -1;
   if (type_index < params.masses.size()) {
-    *mass = params.masses[type_index];
+    const double supplied = params.masses[type_index];
+    if (!std::isfinite(supplied) || !(supplied > 0.0)) {
+      store_error("LammpsParams.masses entries must be finite and positive");
+      return -1;
+    }
+    *mass = supplied;
     return 0;
   }
   if (type_index >= params.type_to_z.size()) {
@@ -464,20 +474,39 @@ int run_cmd(void *lmp, const std::string &cmd) {
 }
 
 void destroy_instance(LammpcSession *session) {
-  if (!session || !session->lmp)
+  if (!session)
     return;
-  lammps_close(session->lmp);
-  session->lmp = nullptr;
+  if (session->lmp) {
+    lammps_close(session->lmp);
+    session->lmp = nullptr;
+  }
   session->md_ready = false;
+  session->n_atoms = 0;
+  session->has_cell = 0;
+  std::memset(session->cell_ang, 0, sizeof(session->cell_ang));
   session->geometry_z.clear();
+  session->atom_types.clear();
   session->nve_fix_installed = false;
   session->nve_positions.clear();
   session->nve_velocities.clear();
 }
 
 int reject_atom_count_mismatch(void *lmp, size_t n_atoms, const char *when) {
+  if (!lmp) {
+    store_error("no live LAMMPS session");
+    return -1;
+  }
+  if (n_atoms > (size_t)std::numeric_limits<int>::max()) {
+    store_error("atom count exceeds lammps int range");
+    return -1;
+  }
   auto *atom_data = static_cast<LAMMPS_NS::LAMMPS *>(lmp)->atom;
-  const long long present = (long long)std::llround(lammps_get_natoms(lmp));
+  const double reported = lammps_get_natoms(lmp);
+  if (!std::isfinite(reported)) {
+    store_error("LAMMPS reported a non-finite atom count");
+    return -1;
+  }
+  const long long present = (long long)std::llround(reported);
   if (present == (long long)n_atoms && atom_data->nlocal == (int)n_atoms)
     return 0;
   char mismatch[256] = {0};
@@ -502,10 +531,103 @@ int reject_nonfinite_cell(const double *cell_ang) {
   return 0;
 }
 
+int reject_nonfinite_positions(const double *positions, size_t n_atoms) {
+  if (n_atoms == 0)
+    return 0;
+  if (!positions) {
+    store_error("positions are required");
+    return -1;
+  }
+  if (n_atoms > std::numeric_limits<size_t>::max() / 3u) {
+    store_error("atom count exceeds coordinate capacity");
+    return -1;
+  }
+  const size_t n = n_atoms * 3u;
+  for (size_t i = 0; i < n; ++i) {
+    if (!std::isfinite(positions[i])) {
+      store_error("positions must be finite");
+      return -1;
+    }
+  }
+  return 0;
+}
+
+int scatter_positions(void *lmp, const double *positions, int n_atoms) {
+  if (n_atoms <= 0)
+    return 0;
+  if (!lmp || !positions) {
+    store_error("lammps_scatter_atoms(x) failed");
+    return -1;
+  }
+  lammps_scatter_atoms(lmp, "x", 1, 3, (void *)positions);
+  if (lammps_has_error(lmp)) {
+    char buffer[512] = {0};
+    if (lammps_get_last_error_message(lmp, buffer, (int)sizeof(buffer)) > 0)
+      store_error(buffer);
+    else
+      store_error("lammps_scatter_atoms(x) failed");
+    return -1;
+  }
+  /* Domain::pbc() shifts one period and bumps image flags. Reset them
+   * before the next run so a repeated out-of-box scatter cannot wrap. */
+  return run_cmd(lmp, "set atom * image 0 0 0");
+}
+
+int push_session_positions(void *lmp, const std::string &boundary, int has_cell,
+                           const double *cell_ang, const double *positions,
+                           int n_atoms) {
+  if (n_atoms <= 0)
+    return 0;
+  if (!lmp || !positions) {
+    store_error("lammps_scatter_atoms(x) failed");
+    return -1;
+  }
+  if (has_cell) {
+    if (!cell_ang) {
+      store_error("cell entries must be finite");
+      return -1;
+    }
+    std::vector<double> folded = fold_far_images(
+        boundary, cell_ang, (size_t)n_atoms, positions);
+    for (double value : folded) {
+      if (!std::isfinite(value)) {
+        store_error("folded positions are not finite");
+        return -1;
+      }
+    }
+    return scatter_positions(lmp, folded.data(), n_atoms);
+  }
+  auto *domain = static_cast<LAMMPS_NS::LAMMPS *>(lmp)->domain;
+  if (!domain) {
+    store_error("positions are outside the session box");
+    return -1;
+  }
+  for (int i = 0; i < n_atoms; ++i) {
+    const double *r = positions + static_cast<size_t>(i) * 3u;
+    if (r[0] < domain->boxlo[0] || r[0] >= domain->boxhi[0] ||
+        r[1] < domain->boxlo[1] || r[1] >= domain->boxhi[1] ||
+        r[2] < domain->boxlo[2] || r[2] >= domain->boxhi[2]) {
+      store_error("positions are outside the session box");
+      return -1;
+    }
+  }
+  return scatter_positions(lmp, positions, n_atoms);
+}
+
 int build_instance(LammpcSession *session, size_t n_atoms,
                    const double *positions_ang, const int *atomic_numbers,
                    const double *cell_ang, int has_cell) {
-  destroy_instance(session);
+  if (n_atoms > std::numeric_limits<size_t>::max() / 3u ||
+      n_atoms > (size_t)std::numeric_limits<int>::max()) {
+    store_error("atom count exceeds lammps coordinate range");
+    return -1;
+  }
+  if (reject_nonfinite_positions(positions_ang, n_atoms) != 0)
+    return -1;
+  if (n_atoms > 0 && !atomic_numbers) {
+    store_error("ForceInput atomic number missing from typeToAtomicNumber");
+    return -1;
+  }
   if (has_cell && reject_nonfinite_cell(cell_ang) != 0)
     return -1;
   const DecodedParams &p = session->params;
@@ -521,6 +643,14 @@ int build_instance(LammpcSession *session, size_t n_atoms,
     store_error("lammps_open_no_mpi failed");
     return -1;
   }
+  struct LmpExceptionGuard {
+    void *handle;
+    int depth;
+    ~LmpExceptionGuard() {
+      if (handle && std::uncaught_exceptions() > depth)
+        lammps_close(handle);
+    }
+  } lmp_guard{lmp, std::uncaught_exceptions()};
 
   if (run_cmd(lmp, "units metal") != 0 || run_cmd(lmp, "atom_style atomic") != 0 ||
       run_cmd(lmp, "atom_modify map array") != 0) {
@@ -569,6 +699,11 @@ int build_instance(LammpcSession *session, size_t n_atoms,
     double pad = 50.0;
     double mins[3] = {1e300, 1e300, 1e300};
     double maxs[3] = {-1e300, -1e300, -1e300};
+    if (n_atoms == 0) {
+      pad = 0.0;
+      mins[0] = mins[1] = mins[2] = 0.0;
+      maxs[0] = maxs[1] = maxs[2] = 1.0;
+    }
     for (size_t i = 0; i < n_atoms; ++i) {
       for (int d = 0; d < 3; ++d) {
         const double v = positions_ang[3 * i + d];
@@ -619,8 +754,9 @@ int build_instance(LammpcSession *session, size_t n_atoms,
   }
 
   std::string assign_error;
-  if (assign_atom_types(p, atomic_numbers, n_atoms, &session->atom_types,
-                        &assign_error) != 0) {
+  std::vector<int> types;
+  if (assign_atom_types(p, atomic_numbers, n_atoms, &types, &assign_error) !=
+      0) {
     store_error(assign_error);
     lammps_close(lmp);
     return -1;
@@ -632,8 +768,9 @@ int build_instance(LammpcSession *session, size_t n_atoms,
     return -1;
   }
 
-  std::vector<double> creation_positions(positions_ang,
-                                         positions_ang + n_atoms * 3u);
+  std::vector<double> creation_positions;
+  if (n_atoms > 0)
+    creation_positions.assign(positions_ang, positions_ang + n_atoms * 3u);
   if (n_atoms > 0 && boundary_is_fully_periodic(p.boundary)) {
     mi_cell minimage_cell{};
     if (mi_cell_from_lammps(bounds.xlo, bounds.xhi, bounds.ylo, bounds.yhi,
@@ -693,8 +830,8 @@ int build_instance(LammpcSession *session, size_t n_atoms,
   int created = 0;
   if (n_atoms > 0) {
     created = lammps_create_atoms(
-        lmp, (int)n_atoms, nullptr, session->atom_types.data(),
-        creation_positions.data(), nullptr, image_flags.data(), 1);
+        lmp, (int)n_atoms, nullptr, types.data(), creation_positions.data(),
+        nullptr, image_flags.data(), 1);
   }
   if (created < 0 || lammps_has_error(lmp)) {
     char buffer[512] = {0};
@@ -768,11 +905,22 @@ int build_instance(LammpcSession *session, size_t n_atoms,
     return -1;
   }
 
+  std::vector<int> geometry;
+  if (n_atoms > 0)
+    geometry.assign(atomic_numbers, atomic_numbers + n_atoms);
+  double committed_cell[9] = {};
+  if (has_cell)
+    std::memcpy(committed_cell, cell_ang, sizeof(committed_cell));
+  if (session->lmp)
+    lammpc_embed_boundary_disarm(session->lmp);
+  destroy_instance(session);
   session->lmp = lmp;
+  lmp_guard.handle = nullptr;
   session->n_atoms = n_atoms;
   session->has_cell = has_cell;
-  session->geometry_z.assign(atomic_numbers, atomic_numbers + n_atoms);
-  std::memcpy(session->cell_ang, cell_ang, sizeof(session->cell_ang));
+  session->atom_types = std::move(types);
+  session->geometry_z = std::move(geometry);
+  std::memcpy(session->cell_ang, committed_cell, sizeof(committed_cell));
   return 0;
 }
 
@@ -782,9 +930,13 @@ bool geometry_matches(const LammpcSession *session, size_t n_atoms,
   if (!session->lmp || session->n_atoms != n_atoms ||
       session->has_cell != has_cell)
     return false;
-  for (int i = 0; i < 9; ++i)
-    if (session->cell_ang[i] != cell_ang[i])
+  if (has_cell) {
+    if (!cell_ang)
       return false;
+    for (int i = 0; i < 9; ++i)
+      if (session->cell_ang[i] != cell_ang[i])
+        return false;
+  }
   if (!atomic_numbers || session->geometry_z.size() != n_atoms ||
       session->atom_types.size() != n_atoms)
     return false;
@@ -808,24 +960,49 @@ int evaluate(LammpcSession *session, size_t n_atoms, const double *positions_ang
     store_error("no live LAMMPS session");
     return -1;
   }
+  if (reject_nonfinite_positions(positions_ang, n_atoms) != 0)
+    return -1;
   if (reject_atom_count_mismatch(session->lmp, n_atoms, "before gather") != 0)
     return -1;
-  if (session->has_cell) {
-    std::vector<double> folded = fold_far_images(
-        session->params.boundary, session->cell_ang, n_atoms, positions_ang);
-    lammps_scatter_atoms(session->lmp, "x", 1, 3, folded.data());
-  } else {
-    lammps_scatter_atoms(session->lmp, "x", 1, 3, (void *)positions_ang);
+  if (n_atoms > (size_t)std::numeric_limits<int>::max()) {
+    store_error("atom count exceeds lammps int range");
+    return -1;
   }
+  if (push_session_positions(session->lmp, session->params.boundary,
+                             session->has_cell, session->cell_ang,
+                             positions_ang, (int)n_atoms) != 0)
+    return -1;
   if (run_cmd(session->lmp, "run 0 pre yes post no") != 0)
+    return -1;
+  if (reject_atom_count_mismatch(session->lmp, n_atoms, "after run") != 0)
     return -1;
 
   std::vector<double> forces_eva(n_atoms * 3u, 0.0);
-  lammps_gather_atoms(session->lmp, "f", 1, 3, forces_eva.data());
-  for (size_t i = 0; i < forces_eva.size(); ++i)
+  if (n_atoms > 0) {
+    lammps_gather_atoms(session->lmp, "f", 1, 3, forces_eva.data());
+    if (lammps_has_error(session->lmp)) {
+      char buffer[512] = {0};
+      if (lammps_get_last_error_message(session->lmp, buffer,
+                                        (int)sizeof(buffer)) > 0)
+        store_error(buffer);
+      else
+        store_error("lammps_gather_atoms(f) failed");
+      return -1;
+    }
+  }
+  for (size_t i = 0; i < forces_eva.size(); ++i) {
+    if (!std::isfinite(forces_eva[i])) {
+      store_error("LAMMPS forces are not finite");
+      return -1;
+    }
     forces_h_bohr[i] = forces_eva[i] * kAngstromPerBohr / kEvPerHartree;
+  }
 
   const double pe_ev = lammps_get_thermo(session->lmp, "pe");
+  if (!std::isfinite(pe_ev)) {
+    store_error("LAMMPS potential energy is not finite");
+    return -1;
+  }
   *energy_h = pe_ev / kEvPerHartree;
 
   auto *lammps = static_cast<LAMMPS_NS::LAMMPS *>(session->lmp);
@@ -835,8 +1012,9 @@ int evaluate(LammpcSession *session, size_t n_atoms, const double *positions_ang
     store_error("virial pressure compute is missing");
     return -1;
   }
-  if (virial->invoked_vector != lammps->update->ntimestep)
-    virial->compute_vector();
+  /* run 0 does not advance ntimestep, so a cached vector is stale. */
+  virial->invoked_vector = -1;
+  virial->compute_vector();
   if (lammps_has_error(session->lmp)) {
     char buffer[512] = {0};
     if (lammps_get_last_error_message(session->lmp, buffer, (int)sizeof(buffer)) >
@@ -864,6 +1042,12 @@ int evaluate(LammpcSession *session, size_t n_atoms, const double *positions_ang
   stress_h_bohr3[6] = sxz * c;
   stress_h_bohr3[7] = syz * c;
   stress_h_bohr3[8] = szz * c;
+  for (int i = 0; i < 9; ++i) {
+    if (!std::isfinite(stress_h_bohr3[i])) {
+      store_error("LAMMPS stress is not finite");
+      return -1;
+    }
+  }
   return 0;
 }
 
@@ -1291,7 +1475,12 @@ int lammpc_session_md_initialize(
   }
   size_t n_atoms = 0;
   int has_cell = 0;
-  if (lammpc_force_input_atom_count(force_input, &n_atoms, &has_cell) != 0 ||
+  if (lammpc_force_input_atom_count(force_input, &n_atoms, &has_cell) != 0) {
+    lammpc_params_release(&arena);
+    store_error("invalid ForceInput geometry");
+    return -1;
+  }
+  if (n_atoms > std::numeric_limits<size_t>::max() / 3u ||
       coordinate_count != n_atoms * 3u) {
     lammpc_params_release(&arena);
     store_error("plane coordinate count differs from ForceInput geometry");
@@ -1491,9 +1680,19 @@ int lammpc_session_md_step(LammpcSession *session, size_t step_count) {
       session->md_constraint_force = previous_constraint_force;
       std::memcpy(session->md_rng, previous_rng, sizeof(previous_rng));
       if (!session->lmp ||
+          session->n_atoms > (size_t)std::numeric_limits<int>::max() ||
           static_cast<LAMMPS_NS::LAMMPS *>(session->lmp)->atom->nlocal !=
               static_cast<int>(session->n_atoms)) {
         session->md_ready = false;
+      } else if (session->n_atoms > 0) {
+        char saved_error[512];
+        std::snprintf(saved_error, sizeof(saved_error), "%s", g_last_error);
+        if (push_session_positions(
+                session->lmp, session->params.boundary, session->has_cell,
+                session->cell_ang, session->md_positions.data(),
+                (int)session->n_atoms) != 0)
+          session->md_ready = false;
+        std::snprintf(g_last_error, sizeof(g_last_error), "%s", saved_error);
       }
     };
     for (size_t i = 0; i < session->md_velocities.size(); ++i)
@@ -1544,6 +1743,16 @@ int lammpc_session_md_step(LammpcSession *session, size_t step_count) {
           rollback_step();
           return -1;
         }
+      }
+    }
+    for (size_t i = 0; i < session->md_positions.size(); ++i) {
+      if (!std::isfinite(session->md_positions[i]) ||
+          !std::isfinite(session->md_velocities[i]) ||
+          !std::isfinite(session->md_forces[i]) ||
+          !std::isfinite(session->md_constraint_force)) {
+        rollback_step();
+        store_error("constrained MD state is not finite");
+        return -1;
       }
     }
     ++session->md_steps;
@@ -1603,6 +1812,8 @@ int lammpc_session_nve_set_positions(LammpcSession *session,
     store_error("nve_set_positions box must have exactly 9 entries");
     return -1;
   }
+  if (reject_nonfinite_positions(positions_ang, session->n_atoms) != 0)
+    return -1;
   if (cell_ang) {
     if (reject_nonfinite_cell(cell_ang) != 0)
       return -1;
@@ -1626,22 +1837,14 @@ int lammpc_session_nve_set_positions(LammpcSession *session,
     session->has_cell = 1;
     std::memcpy(session->cell_ang, cell_ang, sizeof(session->cell_ang));
   }
-  if (session->has_cell) {
-    std::vector<double> folded = fold_far_images(
-        session->params.boundary, session->cell_ang, session->n_atoms,
-        positions_ang);
-    lammps_scatter_atoms(session->lmp, "x", 1, 3, folded.data());
-  } else {
-    lammps_scatter_atoms(session->lmp, "x", 1, 3, (void *)positions_ang);
-  }
-  if (lammps_has_error(session->lmp)) {
-    char buffer[512] = {0};
-    if (lammps_get_last_error_message(session->lmp, buffer, (int)sizeof(buffer)) > 0)
-      store_error(buffer);
-    else
-      store_error("lammps_scatter_atoms(x) failed");
+  if (session->n_atoms > (size_t)std::numeric_limits<int>::max()) {
+    store_error("atom count exceeds lammps int range");
     return -1;
   }
+  if (push_session_positions(session->lmp, session->params.boundary,
+                             session->has_cell, session->cell_ang,
+                             positions_ang, (int)session->n_atoms) != 0)
+    return -1;
   if (run_cmd(session->lmp, "run 0 pre yes post no") != 0)
     return -1;
   if (nve_sync_state(session) != 0)
@@ -1663,6 +1866,12 @@ int lammpc_session_nve_set_velocities(LammpcSession *session,
   if (coordinate_count != expected_coordinates) {
     store_error("nve_set_velocities coordinate count mismatch");
     return -1;
+  }
+  for (size_t i = 0; i < coordinate_count; ++i) {
+    if (!std::isfinite(velocities_ang_ps[i])) {
+      store_error("nve velocities must be finite");
+      return -1;
+    }
   }
   lammps_scatter_atoms(session->lmp, "v", 1, 3, (void *)velocities_ang_ps);
   if (lammps_has_error(session->lmp)) {
@@ -1770,8 +1979,17 @@ LammpcResult lammpc_session_calculate_result(
     lammpc_params_release(&arena);
     return fail_result("invalid ForceInput geometry or units");
   }
+  if (n_atoms > std::numeric_limits<size_t>::max() / 3u ||
+      n_atoms > (size_t)std::numeric_limits<int>::max()) {
+    lammpc_params_release(&arena);
+    return fail_result("atom count exceeds coordinate capacity");
+  }
   size_t required = lammpc_potential_result_flat_size(n_atoms * 3u);
   *potential_result_capnp_size_bytes = required;
+  if (required == 0) {
+    lammpc_params_release(&arena);
+    return fail_result("PotentialResult exceeds the flat size limit");
+  }
   if (!potential_result_capnp ||
       potential_result_capnp_capacity_bytes < required) {
     lammpc_params_release(&arena);
@@ -1780,7 +1998,7 @@ LammpcResult lammpc_session_calculate_result(
 
   std::vector<double> positions_ang(n_atoms * 3u);
   std::vector<int> atomic_numbers(n_atoms);
-  double cell_ang[9];
+  double cell_ang[9] = {0};
   if (lammpc_force_input_copy_geometry(force_input, positions_ang.data(),
                                        atomic_numbers.data(), n_atoms,
                                        cell_ang, &has_cell) != 0) {
@@ -1825,6 +2043,7 @@ LammpcResult lammpc_session_calculate_result(
 
   clear_error();
   LammpcResult r;
+  std::memset(&r, 0, sizeof(r));
   r.ok = 1;
   r.energy_h = energy_h;
   std::snprintf(r.message, sizeof(r.message), "ok");
@@ -1938,8 +2157,10 @@ int lammpc_session_set_hard_boundary(LammpcSession *session,
     return -1;
   }
   if (!fn) {
+    const HardBoundaryHook previous = session->hard_boundary;
     session->hard_boundary = {};
     if (session->lmp && lammpc_embed_boundary_detach(session->lmp) != 0) {
+      session->hard_boundary = previous;
       store_error(lammpc_embed_boundary_error());
       return -1;
     }

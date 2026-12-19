@@ -6,6 +6,7 @@
 #include "lammpc.h"
 
 #include <stdio.h>
+#include <string.h>
 
 #ifndef LAMMPC_VERSION_STRING
 #define LAMMPC_VERSION_STRING "unknown"
@@ -17,6 +18,7 @@ const char *lammpc_last_error(void) { return g_last_error; }
 
 static LammpcResult stub_fail(void) {
   LammpcResult r;
+  memset(&r, 0, sizeof(r));
   r.ok = 0;
   r.energy_h = 0.0;
   snprintf(r.message, sizeof(r.message), "%s", g_last_error);
