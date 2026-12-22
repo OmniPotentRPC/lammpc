@@ -6,6 +6,7 @@
 #include "lammpc_params.h"
 
 #include <limits.h>
+#include <math.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stddef.h>
@@ -87,6 +88,73 @@ static void test_force_input_geometry_round_trip(void **state) {
   /* Hartree -> eV. */
   assert_true(energy_factor > 27.211 && energy_factor < 27.212);
   lammpc_params_release(&parse_arena);
+}
+
+/* Copy a one-atom geometry with a cubic cell in `unit`; return the reader's
+ * code and require that a refusal wrote nothing. */
+static int copy_one_atom_geometry(double coordinate, double edge,
+                                  const char *unit) {
+  struct capn arena;
+  capn_init_malloc(&arena);
+  struct capn_segment *seg = capn_root(&arena).seg;
+  ForceInput_ptr input = new_ForceInput(seg);
+  capn_list64 pos = capn_new_list64(seg, 3);
+  capn_set64(pos, 1, capn_from_f64(coordinate));
+  capn_list32 atmnrs = capn_new_list32(seg, 1);
+  capn_set32(atmnrs, 0, 29);
+  capn_list64 box = capn_new_list64(seg, 9);
+  for (int i = 0; i < 9; i += 4)
+    capn_set64(box, i, capn_from_f64(edge));
+  struct ForceInput view;
+  memset(&view, 0, sizeof(view));
+  view.pos = pos;
+  view.atmnrs = atmnrs;
+  view.box = box;
+  view.lengthUnit = (capn_text){(int)strlen(unit), (char *)unit, NULL};
+  write_ForceInput(&view, input);
+  unsigned char buf[4096];
+  const size_t written = write_flat(&arena, input.p, buf, sizeof(buf));
+  capn_free(&arena);
+
+  struct capn parse_arena;
+  ForceInput_ptr parsed;
+  assert_int_equal(lammpc_force_input_root(buf, written, &parse_arena,
+                                           &parsed),
+                   0);
+  double positions_ang[3] = {7.25, 7.25, 7.25};
+  double cell_ang[9];
+  for (int i = 0; i < 9; ++i)
+    cell_ang[i] = 7.25;
+  int atomic_number = -5;
+  int has_cell = -5;
+  const int code = lammpc_force_input_copy_geometry(
+      parsed, positions_ang, &atomic_number, 1, cell_ang, &has_cell);
+  lammpc_params_release(&parse_arena);
+  if (code != 0) {
+    for (int i = 0; i < 3; ++i)
+      assert_true(positions_ang[i] == 7.25);
+    for (int i = 0; i < 9; ++i)
+      assert_true(cell_ang[i] == 7.25);
+    assert_int_equal(atomic_number, -5);
+    assert_int_equal(has_cell, -5);
+  }
+  return code;
+}
+
+static void test_geometry_codes_tell_bad_values_apart(void **state) {
+  (void)state;
+  assert_int_equal(copy_one_atom_geometry(0.5, 10.0, "angstrom"), 0);
+  assert_int_equal(copy_one_atom_geometry(nan(""), 10.0, "angstrom"),
+                   LAMMPC_GEOMETRY_NONFINITE_POSITION);
+  assert_int_equal(copy_one_atom_geometry(0.5, INFINITY, "angstrom"),
+                   LAMMPC_GEOMETRY_NONFINITE_CELL);
+  assert_int_equal(copy_one_atom_geometry(0.5, 10.0, "furlong"),
+                   LAMMPC_GEOMETRY_INVALID);
+  /* Finite in nanometers, above DBL_MAX in Angstrom. */
+  assert_int_equal(copy_one_atom_geometry(1e308, 10.0, "nm"),
+                   LAMMPC_GEOMETRY_NONFINITE_POSITION);
+  assert_int_equal(copy_one_atom_geometry(0.5, 1e308, "nm"),
+                   LAMMPC_GEOMETRY_NONFINITE_CELL);
 }
 
 static void test_lammps_params_decode(void **state) {
@@ -254,6 +322,7 @@ static void test_force_input_empty_energy_unit_uses_default_ev(void **state) {
 int main(void) {
   const struct CMUnitTest tests[] = {
       cmocka_unit_test(test_force_input_geometry_round_trip),
+      cmocka_unit_test(test_geometry_codes_tell_bad_values_apart),
       cmocka_unit_test(test_lammps_params_decode),
       cmocka_unit_test(test_potential_result_write_and_read),
       cmocka_unit_test(test_potential_result_write_failures_keep_required_size),

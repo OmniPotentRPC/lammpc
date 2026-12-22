@@ -163,7 +163,7 @@ int lammpc_force_input_copy_geometry(ForceInput_ptr force_input,
                                      double *cell_ang, int *has_cell) {
   if (force_input.p.type != CAPN_STRUCT || !positions_ang || !atomic_numbers ||
       !cell_ang || !has_cell)
-    return -1;
+    return LAMMPC_GEOMETRY_INVALID;
   struct ForceInput view;
   read_ForceInput(&view, force_input);
   size_t n_atoms = 0;
@@ -171,12 +171,12 @@ int lammpc_force_input_copy_geometry(ForceInput_ptr force_input,
   size_t n_xyz;
   if (lammpc_force_input_atom_count(force_input, &n_atoms, &local_has_cell) !=
       0)
-    return -1;
+    return LAMMPC_GEOMETRY_INVALID;
   if (atom_capacity < n_atoms || n_atoms > (size_t)(INT_MAX / 3))
-    return -1;
+    return LAMMPC_GEOMETRY_INVALID;
   double length_factor = 1.0;
   if (force_input_length_factor(view.lengthUnit, &length_factor) != 0)
-    return -1;
+    return LAMMPC_GEOMETRY_INVALID;
   capn_resolve(&view.pos.p);
   capn_resolve(&view.atmnrs.p);
   capn_resolve(&view.box.p);
@@ -184,13 +184,13 @@ int lammpc_force_input_copy_geometry(ForceInput_ptr force_input,
   for (size_t i = 0; i < n_xyz; ++i) {
     double v = capn_to_f64(capn_get64(view.pos, (int)i)) * length_factor;
     if (!isfinite(v))
-      return -1;
+      return LAMMPC_GEOMETRY_NONFINITE_POSITION;
   }
   if (local_has_cell) {
     for (int i = 0; i < 9; ++i) {
       double v = capn_to_f64(capn_get64(view.box, i)) * length_factor;
       if (!isfinite(v))
-        return -1;
+        return LAMMPC_GEOMETRY_NONFINITE_CELL;
     }
   }
   for (size_t i = 0; i < n_atoms; ++i)

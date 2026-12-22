@@ -1930,6 +1930,36 @@ static void test_nonfinite_cell_is_rejected(void **state) {
   assert_null(strstr(inf_result.message, "Expected floating point"));
 }
 
+static void test_nonfinite_positions_are_rejected(void **state) {
+  (void)state;
+  unsigned char config[8192];
+  const size_t config_size = make_config(config, sizeof(config));
+  const double lost[6] = {0.0, 0.0, 0.0, nan(""), 0.0, 0.0};
+  unsigned char step[4096];
+  const size_t step_size = make_step_positions(lost, step, sizeof(step));
+  LammpcSession *session =
+      lammpc_session_create_from_config(config, config_size);
+  assert_non_null(session);
+  assert_failed_with(
+      calculate_on_session(session, step, step_size, NULL, NULL, 0),
+      "positions must be finite");
+
+  const double point[6] = {0.0, 0.0, 0.0, 3.0, 0.0, 0.0};
+  const double normal[6] = {-1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
+  const LammpcMdConfig controls = {
+      .time_step_ps = 0.001,
+      .thermal_energy_ev = 0.05,
+      .friction_per_ps = 0.0,
+      .seed = 7,
+      .coordinates = LAMMPC_PLANE_CARTESIAN,
+  };
+  assert_int_equal(lammpc_session_md_initialize(
+                       session, step, step_size, point, normal, 6, &controls),
+                   -1);
+  assert_string_equal(lammpc_last_error(), "positions must be finite");
+  lammpc_session_destroy(session);
+}
+
 static void test_failed_md_reinit_stops_later_steps(void **state) {
   (void)state;
   unsigned char config[8192];
@@ -2213,6 +2243,7 @@ int main(void) {
       cmocka_unit_test(test_duplicate_atomic_number_uses_each_type),
       cmocka_unit_test(test_omitted_mass_uses_standard_weight),
       cmocka_unit_test(test_nonfinite_cell_is_rejected),
+      cmocka_unit_test(test_nonfinite_positions_are_rejected),
       cmocka_unit_test(test_failed_md_reinit_stops_later_steps),
       cmocka_unit_test(test_early_md_reinit_failure_stops_the_trajectory),
       cmocka_unit_test(test_huge_finite_normal_keeps_the_constraint),

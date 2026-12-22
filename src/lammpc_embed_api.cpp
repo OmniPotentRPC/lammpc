@@ -1051,6 +1051,17 @@ int evaluate(LammpcSession *session, size_t n_atoms, const double *positions_ang
   return 0;
 }
 
+const char *geometry_error(int code) {
+  switch (code) {
+  case LAMMPC_GEOMETRY_NONFINITE_POSITION:
+    return "positions must be finite";
+  case LAMMPC_GEOMETRY_NONFINITE_CELL:
+    return "cell entries must be finite";
+  default:
+    return "invalid ForceInput geometry";
+  }
+}
+
 uint64_t splitmix64(uint64_t *state) {
   *state += UINT64_C(0x9e3779b97f4a7c15);
   uint64_t z = *state;
@@ -1489,14 +1500,14 @@ int lammpc_session_md_initialize(
   std::vector<double> positions(coordinate_count, 0.0);
   std::vector<int> atomic_numbers(n_atoms, 0);
   double cell_ang[9] = {0};
-  if (lammpc_force_input_copy_geometry(
-          force_input, positions.data(), atomic_numbers.data(), n_atoms,
-          cell_ang, &has_cell) != 0) {
-    lammpc_params_release(&arena);
-    store_error("invalid ForceInput geometry");
+  const int copied = lammpc_force_input_copy_geometry(
+      force_input, positions.data(), atomic_numbers.data(), n_atoms, cell_ang,
+      &has_cell);
+  lammpc_params_release(&arena);
+  if (copied != 0) {
+    store_error(geometry_error(copied));
     return -1;
   }
-  lammpc_params_release(&arena);
 
   if (!geometry_matches(session, n_atoms, atomic_numbers.data(), cell_ang,
                         has_cell) &&
@@ -1999,13 +2010,12 @@ LammpcResult lammpc_session_calculate_result(
   std::vector<double> positions_ang(n_atoms * 3u);
   std::vector<int> atomic_numbers(n_atoms);
   double cell_ang[9] = {0};
-  if (lammpc_force_input_copy_geometry(force_input, positions_ang.data(),
-                                       atomic_numbers.data(), n_atoms,
-                                       cell_ang, &has_cell) != 0) {
-    lammpc_params_release(&arena);
-    return fail_result("invalid ForceInput geometry");
-  }
+  const int copied = lammpc_force_input_copy_geometry(
+      force_input, positions_ang.data(), atomic_numbers.data(), n_atoms,
+      cell_ang, &has_cell);
   lammpc_params_release(&arena);
+  if (copied != 0)
+    return fail_result(geometry_error(copied));
 
   if (!geometry_matches(session, n_atoms, atomic_numbers.data(), cell_ang,
                         has_cell)) {
