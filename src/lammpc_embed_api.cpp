@@ -573,6 +573,19 @@ int scatter_positions(void *lmp, const double *positions, int n_atoms) {
   return run_cmd(lmp, "set atom * image 0 0 0");
 }
 
+bool positions_inside_box(void *lmp, const double *positions, size_t n_atoms) {
+  const auto *domain = static_cast<LAMMPS_NS::LAMMPS *>(lmp)->domain;
+  if (!domain)
+    return false;
+  for (size_t i = 0; i < n_atoms; ++i)
+    for (size_t d = 0; d < 3; ++d) {
+      const double r = positions[3 * i + d];
+      if (r < domain->boxlo[d] || r >= domain->boxhi[d])
+        return false;
+    }
+  return true;
+}
+
 int push_session_positions(void *lmp, const std::string &boundary, int has_cell,
                            const double *cell_ang, const double *positions,
                            int n_atoms) {
@@ -597,19 +610,9 @@ int push_session_positions(void *lmp, const std::string &boundary, int has_cell,
     }
     return scatter_positions(lmp, folded.data(), n_atoms);
   }
-  auto *domain = static_cast<LAMMPS_NS::LAMMPS *>(lmp)->domain;
-  if (!domain) {
+  if (!positions_inside_box(lmp, positions, (size_t)n_atoms)) {
     store_error("positions are outside the session box");
     return -1;
-  }
-  for (int i = 0; i < n_atoms; ++i) {
-    const double *r = positions + static_cast<size_t>(i) * 3u;
-    if (r[0] < domain->boxlo[0] || r[0] >= domain->boxhi[0] ||
-        r[1] < domain->boxlo[1] || r[1] >= domain->boxhi[1] ||
-        r[2] < domain->boxlo[2] || r[2] >= domain->boxhi[2]) {
-      store_error("positions are outside the session box");
-      return -1;
-    }
   }
   return scatter_positions(lmp, positions, n_atoms);
 }
@@ -1049,6 +1052,23 @@ int evaluate(LammpcSession *session, size_t n_atoms, const double *positions_ang
     }
   }
   return 0;
+}
+
+/* Evaluate a geometry on a session, building the LAMMPS instance when the live
+ * one does not fit it: other atoms, another cell, or, without a cell, atoms
+ * outside the box that was padded around the previous geometry. */
+int evaluate_geometry(LammpcSession *session, size_t n_atoms,
+                      const double *positions_ang, const int *atomic_numbers,
+                      const double *cell_ang, int has_cell, double *energy_h,
+                      double *forces_h_bohr, double *stress_h_bohr3) {
+  const bool fits =
+      geometry_matches(session, n_atoms, atomic_numbers, cell_ang, has_cell) &&
+      (has_cell || positions_inside_box(session->lmp, positions_ang, n_atoms));
+  if (!fits && build_instance(session, n_atoms, positions_ang, atomic_numbers,
+                              cell_ang, has_cell) != 0)
+    return -1;
+  return evaluate(session, n_atoms, positions_ang, energy_h, forces_h_bohr,
+                  stress_h_bohr3);
 }
 
 const char *geometry_error(int code) {
@@ -2017,18 +2037,12 @@ LammpcResult lammpc_session_calculate_result(
   if (copied != 0)
     return fail_result(geometry_error(copied));
 
-  if (!geometry_matches(session, n_atoms, atomic_numbers.data(), cell_ang,
-                        has_cell)) {
-    if (build_instance(session, n_atoms, positions_ang.data(),
-                       atomic_numbers.data(), cell_ang, has_cell) != 0)
-      return fail_result(g_last_error);
-  }
-
   double energy_h = 0.0;
   std::vector<double> forces_h_bohr(n_atoms * 3u);
   double stress_h_bohr3[9] = {0};
-  if (evaluate(session, n_atoms, positions_ang.data(), &energy_h,
-               forces_h_bohr.data(), stress_h_bohr3) != 0)
+  if (evaluate_geometry(session, n_atoms, positions_ang.data(),
+                        atomic_numbers.data(), cell_ang, has_cell, &energy_h,
+                        forces_h_bohr.data(), stress_h_bohr3) != 0)
     return fail_result(g_last_error);
 
   std::vector<double> forces_out(n_atoms * 3u);

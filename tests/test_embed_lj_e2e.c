@@ -1782,6 +1782,37 @@ static double lj_pair_energy(double epsilon, double sigma, double distance) {
   return 4.0 * epsilon * (sr6 * sr6 - sr6);
 }
 
+/* A cluster has no cell, so its LAMMPS box is padded by 50 Angstrom around the
+ * geometry that built it. A later geometry may lie anywhere else. */
+static void test_cluster_may_leave_its_first_box(void **state) {
+  (void)state;
+  unsigned char config[8192];
+  const size_t config_size = make_config(config, sizeof(config));
+  LammpcSession *session =
+      lammpc_session_create_from_config(config, config_size);
+  assert_non_null(session);
+
+  /* Powers of two keep the separation exact after the shift. */
+  const double shifts[][3] = {
+      {0.0, 0.0, 0.0}, {512.0, -256.0, 128.0}, {0.0, 0.0, -64.0}};
+  for (size_t s = 0; s < sizeof(shifts) / sizeof(shifts[0]); ++s) {
+    double dimer[6] = {0.0, 0.0, 0.0, 3.0, 0.0, 0.0};
+    for (int i = 0; i < 6; ++i)
+      dimer[i] += shifts[s][i % 3];
+    unsigned char step[4096];
+    unsigned char out[4096];
+    const size_t step_size = make_step_positions(dimer, step, sizeof(step));
+    size_t written = 0;
+    const LammpcResult result = lammpc_session_calculate_result(
+        session, step, step_size, out, sizeof(out), &written);
+    if (!result.ok)
+      fail_msg("session, shift %zu: %s", s, result.message);
+    assert_true(fabs(result.energy_h * 27.211386245988 - lj_energy(3.0)) <
+                1e-12);
+  }
+  lammpc_session_destroy(session);
+}
+
 static void test_reused_session_honors_atomic_numbers(void **state) {
   (void)state;
   const char *coeffs[] = {"1 1 1.0 1.0", "2 2 0.05 1.0", "1 2 0.2 1.0"};
@@ -2239,6 +2270,7 @@ int main(void) {
       cmocka_unit_test(test_calculate_result_null_refreshes_last_error),
       cmocka_unit_test(test_overlay_rejected),
       cmocka_unit_test(test_extra_setup_cannot_change_atom_count),
+      cmocka_unit_test(test_cluster_may_leave_its_first_box),
       cmocka_unit_test(test_reused_session_honors_atomic_numbers),
       cmocka_unit_test(test_duplicate_atomic_number_uses_each_type),
       cmocka_unit_test(test_omitted_mass_uses_standard_weight),
