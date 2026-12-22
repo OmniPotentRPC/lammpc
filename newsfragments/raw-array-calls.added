@@ -1,0 +1,5 @@
+`lammpc_energy`, `lammpc_energy_forces` and `lammpc_energy_gradient` evaluate
+plain arrays with the default configuration that `lammpc_configure` or
+`lammpc_set_params` installs, and `lammpc_finalize` releases it. The three calls
+always failed before, `lammpc_set_params` always returned -1, and
+`lammpc_configure` only validated its message.

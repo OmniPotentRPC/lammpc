@@ -18,8 +18,10 @@
 #include <cstring>
 #include <exception>
 #include <limits>
+#include <mutex>
 #include <sstream>
 #include <string>
+#include <utility>
 #include <vector>
 
 #define LAMMPC_EMBED_HAS_FOLD_FAR_IMAGES 1
@@ -40,6 +42,16 @@ LammpcResult fail_result(const char *message) {
   r.ok = 0;
   r.energy_h = 0.0;
   std::snprintf(r.message, sizeof(r.message), "%s", text.c_str());
+  return r;
+}
+
+LammpcResult ok_result(double energy_h) {
+  clear_error();
+  LammpcResult r;
+  std::memset(&r, 0, sizeof(r));
+  r.ok = 1;
+  r.energy_h = energy_h;
+  std::snprintf(r.message, sizeof(r.message), "ok");
   return r;
 }
 
@@ -1379,22 +1391,39 @@ void forget_hard_boundary(LammpcSession *session) {
     lammpc_embed_boundary_disarm(session->lmp);
 }
 
+/* Session behind the raw-array calls. They hold the lock for a whole
+ * evaluation, because they share its one LAMMPS instance. */
+static std::mutex g_default_mutex;
+static LammpcSession *g_default_session = nullptr;
+
+static LammpcSession *exchange_default_session(LammpcSession *next) {
+  std::lock_guard<std::mutex> lock(g_default_mutex);
+  return std::exchange(g_default_session, next);
+}
+
+/* NULL is a refused configuration: its error is stored already, and the
+ * default session stays. */
+static int install_default_session(LammpcSession *fresh) {
+  if (!fresh)
+    return -1;
+  lammpc_session_destroy(exchange_default_session(fresh));
+  clear_error();
+  return 0;
+}
+
 extern "C" {
 
 const char *lammpc_last_error(void) { return g_last_error; }
 
-int lammpc_set_params(const void *, size_t) {
-  store_error("lammpc: use sessions; global params are not supported");
-  return -1;
+int lammpc_set_params(const void *params_capnp,
+                      size_t params_capnp_size_bytes) {
+  return install_default_session(
+      lammpc_session_create(params_capnp, params_capnp_size_bytes));
 }
 
 int lammpc_configure(const void *config_capnp, size_t config_capnp_size_bytes) {
-  LammpcSession *session =
-      session_from_config_bytes(config_capnp, config_capnp_size_bytes);
-  if (!session)
-    return -1;
-  lammpc_session_destroy(session);
-  return 0;
+  return install_default_session(
+      session_from_config_bytes(config_capnp, config_capnp_size_bytes));
 }
 
 LammpcSession *lammpc_session_create(const void *params_capnp,
@@ -2065,13 +2094,7 @@ LammpcResult lammpc_session_calculate_result(
                                     potential_result_capnp_size_bytes) != 0)
     return fail_result("PotentialResult write failed");
 
-  clear_error();
-  LammpcResult r;
-  std::memset(&r, 0, sizeof(r));
-  r.ok = 1;
-  r.energy_h = energy_h;
-  std::snprintf(r.message, sizeof(r.message), "ok");
-  return r;
+  return ok_result(energy_h);
 }
 
 LammpcResult lammpc_calculate_result(const void *params_capnp,
@@ -2158,9 +2181,34 @@ LammpcResult lammpc_energy(int n_atoms, const double *positions_ang,
                               cell_len, nullptr);
 }
 
-LammpcResult lammpc_energy_forces(int, const double *, const int *, const void *,
-                                  size_t, double *) {
-  return fail_result("lammpc: raw-array calls need a session");
+LammpcResult lammpc_energy_forces(int n_atoms, const double *positions_ang,
+                                  const int *atomic_numbers,
+                                  const void *cell_ang, size_t cell_len,
+                                  double *forces_h_bohr) {
+  if (n_atoms <= 0 || !positions_ang || !atomic_numbers)
+    return fail_result("invalid arguments");
+  double cell[9] = {0};
+  if (cell_len != (cell_ang ? 9u : 0u))
+    return fail_result("cell_len must be 9 with a cell and 0 without one");
+  if (cell_ang)
+    std::memcpy(cell, cell_ang, sizeof(cell));
+
+  double energy_h = 0.0;
+  double stress_h_bohr3[9] = {0};
+  std::vector<double> forces((size_t)n_atoms * 3u);
+  {
+    std::lock_guard<std::mutex> lock(g_default_mutex);
+    if (!g_default_session)
+      return fail_result("no default configuration: call lammpc_configure() or "
+                         "lammpc_set_params() first");
+    if (evaluate_geometry(g_default_session, (size_t)n_atoms, positions_ang,
+                          atomic_numbers, cell, cell_ang ? 1 : 0, &energy_h,
+                          forces.data(), stress_h_bohr3) != 0)
+      return fail_result(g_last_error);
+  }
+  if (forces_h_bohr)
+    std::copy(forces.begin(), forces.end(), forces_h_bohr);
+  return ok_result(energy_h);
 }
 
 #ifndef LAMMPC_VERSION_STRING
@@ -2172,7 +2220,9 @@ const char *lammpc_version(void) {
 }
 int lammpc_abi_version(void) { return LAMMPC_ABI_VERSION; }
 int lammpc_available(void) { return 1; }
-void lammpc_finalize(void) {}
+void lammpc_finalize(void) {
+  lammpc_session_destroy(exchange_default_session(nullptr));
+}
 
 int lammpc_session_set_hard_boundary(LammpcSession *session,
                                      LammpcHardBoundaryFn fn, void *user) {

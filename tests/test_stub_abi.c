@@ -129,9 +129,36 @@ static void test_stub_reports_unavailable(void **state) {
   lammpc_finalize();
 }
 
+/* Valid input makes no difference: the build has no LAMMPS to evaluate it. */
+static void test_stub_raw_arrays_name_the_missing_library(void **state) {
+  (void)state;
+  static const char *const unavailable =
+      "lammpc stub: LAMMPS library not linked";
+  const double positions[6] = {0.0, 0.0, 0.0, 3.0, 0.0, 0.0};
+  const double cell[9] = {20.0, 0.0, 0.0, 0.0, 20.0, 0.0, 0.0, 0.0, 20.0};
+  const int numbers[2] = {29, 29};
+  double out[6];
+  for (int i = 0; i < 6; ++i)
+    out[i] = 7.25;
+  const LammpcResult results[3] = {
+      lammpc_energy(2, positions, numbers, cell, 9),
+      lammpc_energy_forces(2, positions, numbers, cell, 9, out),
+      lammpc_energy_gradient(2, positions, numbers, cell, 9, out),
+  };
+  for (int i = 0; i < 3; ++i) {
+    assert_int_equal(results[i].ok, 0);
+    assert_true(results[i].energy_h == 0.0);
+    assert_string_equal(results[i].message, unavailable);
+  }
+  for (int i = 0; i < 6; ++i)
+    assert_true(out[i] == 7.25);
+  assert_string_equal(lammpc_last_error(), unavailable);
+}
+
 int main(void) {
   const struct CMUnitTest tests[] = {
       cmocka_unit_test(test_stub_reports_unavailable),
+      cmocka_unit_test(test_stub_raw_arrays_name_the_missing_library),
   };
   return cmocka_run_group_tests(tests, NULL, NULL);
 }

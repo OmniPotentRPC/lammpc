@@ -13,7 +13,7 @@ From the repository root, run:
 pixi run test-stub
 #+end_src
 
-This command configures Meson in =build=, compiles =liblammpc.so=, and runs the C test suite. The installed header set consists of =lammpc.h=, =lammpc_boundary.h=, and =lammpc_features.h=.
+This command configures Meson in =build=, compiles =liblammpc.so=, and runs the C test suite. It leaves the Meson option =with_lammps= at its default, =false=, which selects the stub. The installed header set consists of =lammpc.h=, =lammpc_boundary.h=, and =lammpc_features.h=.
 
 The =public-api-example= test builds and runs =examples/inspect.c=. The =docs-api-snippets= test extracts the C snippets from [[file:how-to.org][How to use sessions]] at build time, compiles and links them against =liblammpc.so=, and checks each snippet's return status (expecting an error return from the stub build and live session success in the embed build) so renamed API symbols, changed argument lists, or failing calls fail the test. It reads only =docs/orgmode/how-to.org=, so it skips [[file:hard-boundary.org][Hard boundary ABI]]. The =docs-c-snippets-compile= test covers that page: it compiles, without linking or running, every C block in =README.md= and in the Org pages under =docs/orgmode=. Run the inspect example directly after the build with:
 
