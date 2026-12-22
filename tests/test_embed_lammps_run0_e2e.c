@@ -197,8 +197,9 @@ static void run_lmp_reference(const char *lammps_root, const char *lmp_exe,
 
   char cmd[2048];
   snprintf(cmd, sizeof(cmd),
-           "cd '%s' && LD_LIBRARY_PATH='%s/lib' '%s' -log none -in in.lmp 2>&1",
-           tmp_dir, lammps_root, lmp_exe);
+           "cd '%s' && LD_LIBRARY_PATH='%s/lib:%s/lib64' '%s' -log none "
+           "-in in.lmp 2>&1",
+           tmp_dir, lammps_root, lammps_root, lmp_exe);
   FILE *pipe = popen(cmd, "r");
   assert_non_null(pipe);
   char line[2048];
