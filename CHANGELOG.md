@@ -1,6 +1,9 @@
 # Changelog
 
-All notable changes are recorded here before a release.
+All notable user-facing changes to this project are documented in this file.
+Fragments for the next release live in `newsfragments/`.
+
+<!-- towncrier release notes start -->
 
 ## 0.2.2 (2026-12-17)
 
@@ -10,10 +13,16 @@ All notable changes are recorded here before a release.
 
 ## 0.2.1 (2026-12-08)
 
+### Added
+
+* CITATION.cff, codemeta.json, and .zenodo.json, so that citation tools and
+  archives can read the author, version, license, and release date of lammpc.
+
 ### Documentation
 
 * Added Org-mode Sphinx documentation build, `robots.txt`, and `llms.txt` SEO assets.
 * SHA-pinned GitHub Actions workflows and added supply-chain pin verification.
+
 ## 0.2.0 (2026-11-22)
 
 ### Added

@@ -1,0 +1,5 @@
+A session keeps its live LAMMPS instance when a new geometry is refused. NaN and
+infinite masses, positions, velocities, energies, forces and stresses fail with
+a message that names them, and a constrained-MD step that produces one is rolled
+back. A hard-boundary callback that throws or returns such values fails the step
+with the state from before it.
