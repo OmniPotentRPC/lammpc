@@ -228,6 +228,32 @@ static void test_potential_result_write_and_read(void **state) {
   free(buf);
 }
 
+/* A Bool is stored as its difference from the default. Both fields default to
+ * true, and neither occupies the lowest bit of its byte. */
+static void test_reader_returns_default_true_flags(void **state) {
+  (void)state;
+  struct capn arena;
+  capn_init_malloc(&arena);
+  PotentialResult_ptr result = new_PotentialResult(capn_root(&arena).seg);
+  assert_int_equal(result.p.type, CAPN_STRUCT);
+
+  struct PotentialResult view;
+  read_PotentialResult(&view, result);
+  assert_int_equal(view.embedMdPropsSkipped, 1);
+  assert_int_equal(view.forcesValid, 1);
+
+  for (int value = 0; value <= 1; ++value) {
+    view.embedMdPropsSkipped = value;
+    view.forcesValid = !value;
+    write_PotentialResult(&view, result);
+    struct PotentialResult stored;
+    read_PotentialResult(&stored, result);
+    assert_int_equal(stored.embedMdPropsSkipped, value);
+    assert_int_equal(stored.forcesValid, !value);
+  }
+  capn_free(&arena);
+}
+
 static void test_potential_result_write_failures_keep_required_size(
     void **state) {
   (void)state;
@@ -325,6 +351,7 @@ int main(void) {
       cmocka_unit_test(test_geometry_codes_tell_bad_values_apart),
       cmocka_unit_test(test_lammps_params_decode),
       cmocka_unit_test(test_potential_result_write_and_read),
+      cmocka_unit_test(test_reader_returns_default_true_flags),
       cmocka_unit_test(test_potential_result_write_failures_keep_required_size),
       cmocka_unit_test(test_force_input_empty_energy_unit_uses_default_ev),
   };
