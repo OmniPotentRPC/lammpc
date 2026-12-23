@@ -1,0 +1,35 @@
+from_latest_tag = true
+ignore_merge_commits = true
+disable_changelog = true
+disable_bump_commit = false
+generate_mono_repository_global_tag = true
+tag_prefix = "v"
+skip_untracked = false
+branch_whitelist = ["main", "release/**"]
+
+pre_bump_hooks = [
+    "python3 scripts/set_version.py {{version}}",
+    "uvx towncrier build --yes --version {{version}}",
+]
+
+post_bump_hooks = [
+    "git --no-pager show --stat HEAD",
+]
+
+[commit_types]
+feat     = { changelog_title = "Features" }
+fix      = { changelog_title = "Bug Fixes" }
+security = { changelog_title = "Security", bump_patch = true }
+perf     = { changelog_title = "Performance", bump_patch = true }
+refactor = { changelog_title = "Refactoring" }
+docs     = { changelog_title = "Documentation" }
+test     = { changelog_title = "Tests" }
+build    = { changelog_title = "Build System" }
+ci       = { changelog_title = "CI" }
+chore    = { changelog_title = "Miscellaneous" }
+style    = { changelog_title = "Style" }
+revert   = { changelog_title = "Reverts", bump_patch = true }
+
+[changelog]
+path = "CHANGELOG.md"
+authors = [{ username = "HaoZeke", signature = "Rohit Goswami" }]
