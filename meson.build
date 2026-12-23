@@ -1,7 +1,7 @@
 project(
   'lammpc',
   'c',
-  version: '0.2.2',
+  version: '0.3.0',
   default_options: ['warning_level=2', 'c_std=c11'],
 )
 

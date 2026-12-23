@@ -1,3 +1,0 @@
-A session without a cell evaluates a geometry that lies outside the box built
-around its first geometry. The call failed with "positions are outside the
-session box".

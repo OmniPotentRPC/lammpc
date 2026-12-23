@@ -1,3 +1,0 @@
-Every `PotentialResult` with forces carries `forcesValid = true` and
-`forceEvalCount = 1`, the defaults of the schema. The writer had zeroed both, so
-a message with forces said that they were not valid.

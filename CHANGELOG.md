@@ -5,6 +5,37 @@ Fragments for the next release live in `newsfragments/`.
 
 <!-- towncrier release notes start -->
 
+## 0.3.0 (2026-12-23)
+
+### Added
+
+- `lammpc_energy`, `lammpc_energy_forces` and `lammpc_energy_gradient` evaluate
+  plain arrays with the default configuration that `lammpc_configure` or
+  `lammpc_set_params` installs, and `lammpc_finalize` releases it. The three calls
+  always failed before, `lammpc_set_params` always returned -1, and
+  `lammpc_configure` only validated its message.
+
+### Fixed
+
+- A NaN or infinite position or cell entry in a `ForceInput` reports "positions
+  must be finite" or "cell entries must be finite" again, not "invalid ForceInput
+  geometry".
+- A session keeps its live LAMMPS instance when a new geometry is refused. NaN and
+  infinite masses, positions, velocities, energies, forces and stresses fail with
+  a message that names them, and a constrained-MD step that produces one is rolled
+  back. A hard-boundary callback that throws or returns such values fails the step
+  with the state from before it.
+- A session without a cell evaluates a geometry that lies outside the box built
+  around its first geometry. The call failed with "positions are outside the
+  session box".
+- Every `PotentialResult` with forces carries `forcesValid = true` and
+  `forceEvalCount = 1`, the defaults of the schema. The writer had zeroed both, so
+  a message with forces said that they were not valid.
+- The vendored Cap'n Proto C generator reads a `Bool` whose schema default is true
+  from its bit. Before, the generated reader returned true for
+  `PotentialResult.forcesValid`, `embedMdPropsSkipped`, and seven more fields
+  whatever the message said.
+
 ## 0.2.2 (2026-12-17)
 
 ### Build System

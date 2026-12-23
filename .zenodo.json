@@ -2,8 +2,8 @@
   "title": "lammpc",
   "description": "lammpc is a C ABI for evaluating LAMMPS interaction models in process. It uses flat Cap'n Proto messages from rgconf. The library provides persistent sessions, projected Langevin dynamics, unconstrained NVE dynamics, and host callbacks for hard boundaries.",
   "upload_type": "software",
-  "version": "0.2.2",
-  "publication_date": "2026-12-17",
+  "version": "0.3.0",
+  "publication_date": "2026-12-23",
   "license": "MIT",
   "creators": [
     {

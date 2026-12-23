@@ -1,3 +1,0 @@
-A NaN or infinite position or cell entry in a `ForceInput` reports "positions
-must be finite" or "cell entries must be finite" again, not "invalid ForceInput
-geometry".
