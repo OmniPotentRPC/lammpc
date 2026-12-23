@@ -47,6 +47,29 @@ The first evaluation creates atoms and the LAMMPS box. Later evaluations reuse t
 
 The complete executable version of this flow is =tests/test_embed_lj_e2e.c=.
 
+* Evaluate plain arrays
+A host that has no Cap'n Proto encoder for its geometry can set one default configuration and pass arrays. Positions and the cell use angstroms. The result is always in Hartree and Hartree per Bohr:
+
+#+begin_src c
+if (lammpc_configure(config_bytes, config_size) != 0) {
+  fprintf(stderr, "%s\n", lammpc_last_error());
+  return 1;
+}
+const double positions[3] = {1.0, 1.0, 1.0};
+const int atomic_numbers[1] = {18};
+const double cell[9] = {10.0, 0.0, 0.0, 0.0, 10.0, 0.0, 0.0, 0.0, 10.0};
+double forces[3];
+LammpcResult plain =
+    lammpc_energy_forces(1, positions, atomic_numbers, cell, 9, forces);
+if (!plain.ok) {
+  fprintf(stderr, "%s\n", plain.message);
+  return 1;
+}
+lammpc_finalize();
+#+end_src
+
+Pass =NULL= and zero for a geometry without a cell. The library keeps the LAMMPS instance between calls, and =lammpc_finalize()= releases it. These calls run one at a time, so use sessions to evaluate in parallel.
+
 * Run projected Langevin dynamics
 First create a configured session. Then call =lammpc_session_md_initialize()= with a valid =ForceInput=, a plane point, a nonzero plane normal, and one coordinate for each Cartesian degree of freedom. Time step and thermal energy must be finite and positive. Friction must be finite and non-negative. Zero friction is projected velocity Verlet. The seed may be zero.
 

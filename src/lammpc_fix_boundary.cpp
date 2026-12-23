@@ -20,6 +20,7 @@
 #include "modify.h"
 #include "update.h"
 
+#include <cmath>
 #include <cstdio>
 #include <cstring>
 #include <exception>
@@ -60,6 +61,22 @@ void set_boundary_error(const char *message) {
   std::snprintf(g_boundary_error, sizeof(g_boundary_error), "%s", message);
 }
 
+struct FlagReset {
+  int &flag;
+  explicit FlagReset(int &flag) : flag(flag) { flag = 1; }
+  ~FlagReset() { flag = 0; }
+};
+
+bool all_finite(const double *values, size_t count) {
+  if (count > 0 && !values)
+    return false;
+  for (size_t i = 0; i < count; ++i) {
+    if (!std::isfinite(values[i]))
+      return false;
+  }
+  return true;
+}
+
 class FixLammpcBoundary : public LAMMPS_NS::Fix {
  public:
   FixLammpcBoundary(LAMMPS_NS::LAMMPS *lmp, int narg, char **arg)
@@ -77,36 +94,80 @@ class FixLammpcBoundary : public LAMMPS_NS::Fix {
   void setup(int) override { capture_previous(); }
 
   void end_of_step() override {
-    if (!binding_.fn)
+    if (in_end_of_step_)
+      error->all(FLERR, "lammpc hard boundary re-entered");
+    FlagReset reset(in_end_of_step_);
+
+    if (!binding_.fn) {
+      capture_previous();
       return;
+    }
 
     const int n_atoms = serial_atom_count();
-    if (previous_images_.size() != static_cast<size_t>(n_atoms) ||
-        previous_positions_.size() != static_cast<size_t>(n_atoms) * 3u)
+    const size_t n = static_cast<size_t>(n_atoms);
+    const size_t n3 = n * 3u;
+    if (previous_images_.size() != n || previous_positions_.size() != n3 ||
+        previous_velocities_.size() != n3)
       error->all(FLERR, "lammpc hard boundary has no previous state");
-    std::vector<double> positions(static_cast<size_t>(n_atoms) * 3u);
-    std::vector<double> velocities(static_cast<size_t>(n_atoms) * 3u);
-    std::vector<int> local_of_tag(static_cast<size_t>(n_atoms), -1);
+    std::vector<double> positions(n3);
+    std::vector<double> velocities(n3);
+    std::vector<int> local_of_tag(n, -1);
     read_atoms(n_atoms, local_of_tag, positions.data(), velocities.data());
+    if (!all_finite(positions.data(), n3) ||
+        !all_finite(velocities.data(), n3)) {
+      if (all_finite(previous_positions_.data(), previous_positions_.size()) &&
+          all_finite(previous_velocities_.data(), previous_velocities_.size())) {
+        write_atoms(n_atoms, local_of_tag, previous_positions_.data(),
+                    previous_velocities_.data(), 1);
+        refresh_state();
+      }
+      error->all(FLERR, "lammpc hard boundary saw non-finite integrator state");
+      return;
+    }
 
     LammpcBoundaryBox box = {};
     fill_box(&box);
-    const int decision = lammpc_hard_boundary_apply(
-        binding_.fn, binding_.user, n_atoms, positions.data(),
-        velocities.data(), previous_positions_.data(),
-        previous_velocities_.data(), &box);
+    int decision = -1;
+    try {
+      decision = lammpc_hard_boundary_apply(
+          binding_.fn, binding_.user, n_atoms, positions.data(),
+          velocities.data(), previous_positions_.data(),
+          previous_velocities_.data(), &box);
+    } catch (const std::exception &) {
+      write_atoms(n_atoms, local_of_tag, previous_positions_.data(),
+                  previous_velocities_.data(), 1);
+      refresh_state();
+      error->all(FLERR, "lammpc hard boundary callback threw");
+      return;
+    } catch (...) {
+      write_atoms(n_atoms, local_of_tag, previous_positions_.data(),
+                  previous_velocities_.data(), 1);
+      refresh_state();
+      error->all(FLERR, "lammpc hard boundary callback threw");
+      return;
+    }
     if (decision < 0) {
       write_atoms(n_atoms, local_of_tag, positions.data(), velocities.data(),
                   1);
       refresh_state();
       capture_previous();
       error->all(FLERR, "lammpc hard boundary callback failed");
+      return;
     }
     if (decision == LAMMPC_BOUNDARY_REJECT) {
       write_atoms(n_atoms, local_of_tag, positions.data(), velocities.data(),
                   1);
       refresh_state();
     } else if (decision == LAMMPC_BOUNDARY_REFLECT) {
+      if (!all_finite(positions.data(), n3) ||
+          !all_finite(velocities.data(), n3)) {
+        write_atoms(n_atoms, local_of_tag, previous_positions_.data(),
+                    previous_velocities_.data(), 1);
+        refresh_state();
+        error->all(FLERR,
+                   "lammpc hard boundary reflect returned non-finite state");
+        return;
+      }
       write_atoms(n_atoms, local_of_tag, positions.data(), velocities.data(),
                   0);
       refresh_state();
@@ -118,18 +179,25 @@ class FixLammpcBoundary : public LAMMPS_NS::Fix {
     binding_ = BoundaryBinding{fn, user};
   }
 
+  bool in_step() const { return in_end_of_step_ != 0; }
+
  private:
   BoundaryBinding binding_;
   std::vector<double> previous_positions_;
   std::vector<double> previous_velocities_;
   std::vector<imageint> previous_images_;
+  int in_end_of_step_ = 0;
 
   int serial_atom_count() const {
     if (static_cast<bigint>(atom->nlocal) != atom->natoms)
       error->all(FLERR,
                  "lammpc hard boundary requires a serial atom decomposition");
-    if (atom->natoms > static_cast<bigint>(0x7fffffff))
+    if (atom->natoms < 0 ||
+        atom->natoms > static_cast<bigint>(2147483647 / 3))
       error->all(FLERR, "lammpc hard boundary atom count exceeds int");
+    if (atom->natoms > 0 &&
+        (!atom->tag || !atom->x || !atom->v || !atom->image))
+      error->all(FLERR, "lammpc hard boundary requires tag, x, v, and image");
     return atom->nlocal;
   }
 
@@ -164,8 +232,9 @@ class FixLammpcBoundary : public LAMMPS_NS::Fix {
     map_tags(n_atoms, &local_of_tag);
     for (int caller = 0; caller < n_atoms; ++caller) {
       const int local = local_of_tag[static_cast<size_t>(caller)];
-      std::memcpy(positions + 3 * caller, atom->x[local], 3 * sizeof(double));
-      std::memcpy(velocities + 3 * caller, atom->v[local], 3 * sizeof(double));
+      const size_t base = static_cast<size_t>(caller) * 3u;
+      std::memcpy(positions + base, atom->x[local], 3 * sizeof(double));
+      std::memcpy(velocities + base, atom->v[local], 3 * sizeof(double));
     }
   }
 
@@ -174,8 +243,9 @@ class FixLammpcBoundary : public LAMMPS_NS::Fix {
                    int restore_images) const {
     for (int caller = 0; caller < n_atoms; ++caller) {
       const int local = local_of_tag[static_cast<size_t>(caller)];
-      std::memcpy(atom->x[local], positions + 3 * caller, 3 * sizeof(double));
-      std::memcpy(atom->v[local], velocities + 3 * caller, 3 * sizeof(double));
+      const size_t base = static_cast<size_t>(caller) * 3u;
+      std::memcpy(atom->x[local], positions + base, 3 * sizeof(double));
+      std::memcpy(atom->v[local], velocities + base, 3 * sizeof(double));
       if (restore_images)
         atom->image[local] = previous_images_[static_cast<size_t>(caller)];
     }
@@ -210,6 +280,18 @@ class FixLammpcBoundary : public LAMMPS_NS::Fix {
   }
 };
 
+FixLammpcBoundary *as_boundary(LAMMPS_NS::Fix *fix) {
+  static const char name[] = "lammpc/boundary";
+  if (!fix || !fix->style)
+    return nullptr;
+  const size_t n = sizeof(name) - 1u;
+  if (std::strncmp(fix->style, name, n) != 0)
+    return nullptr;
+  if (fix->style[n] != '\0' && fix->style[n] != '/')
+    return nullptr;
+  return static_cast<FixLammpcBoundary *>(fix);
+}
+
 LAMMPS_NS::Fix *create_boundary_fix(LAMMPS_NS::LAMMPS *lmp, int narg,
                                     char **arg) {
   return new FixLammpcBoundary(lmp, narg, arg);
@@ -230,7 +312,17 @@ int lammpc_embed_boundary_attach(void *handle, LammpcHardBoundaryFn fn,
     (*lmp->modify->fix_map)["lammpc/boundary"] = &create_boundary_fix;
     auto *fix = lmp->modify->get_fix_by_id("lammpc_boundary");
     if (fix != nullptr) {
-      static_cast<FixLammpcBoundary *>(fix)->set_callback(fn, user);
+      auto *boundary = as_boundary(fix);
+      if (!boundary) {
+        set_boundary_error("fix id lammpc_boundary is not lammpc/boundary");
+        return -1;
+      }
+      if (boundary->in_step()) {
+        set_boundary_error(
+            "hard boundary cannot be reattached from its callback");
+        return -1;
+      }
+      boundary->set_callback(fn, user);
     } else {
       const BoundaryBinding binding{fn, user};
       const PendingBindingScope scope(&binding);
@@ -251,9 +343,26 @@ int lammpc_embed_boundary_detach(void *handle) {
   if (!handle)
     return 0;
   auto *lmp = static_cast<LAMMPS_NS::LAMMPS *>(handle);
+  if (!lmp->modify) {
+    set_boundary_error("hard boundary detach needs a live LAMMPS instance");
+    return -1;
+  }
   try {
-    if (lmp->modify->get_fix_by_id("lammpc_boundary") != nullptr)
-      lmp->modify->delete_fix("lammpc_boundary");
+    auto *fix = lmp->modify->get_fix_by_id("lammpc_boundary");
+    if (fix == nullptr) {
+      g_boundary_error[0] = '\0';
+      return 0;
+    }
+    auto *boundary = as_boundary(fix);
+    if (!boundary) {
+      set_boundary_error("fix id lammpc_boundary is not lammpc/boundary");
+      return -1;
+    }
+    if (boundary->in_step()) {
+      set_boundary_error("hard boundary cannot be detached from its callback");
+      return -1;
+    }
+    lmp->modify->delete_fix("lammpc_boundary");
   } catch (const std::exception &ex) {
     set_boundary_error(ex.what());
     return -1;
@@ -268,10 +377,28 @@ int lammpc_embed_boundary_detach(void *handle) {
 void lammpc_embed_boundary_disarm(void *handle) {
   if (!handle)
     return;
-  auto *lmp = static_cast<LAMMPS_NS::LAMMPS *>(handle);
-  auto *fix = lmp->modify->get_fix_by_id("lammpc_boundary");
-  if (fix != nullptr)
-    static_cast<FixLammpcBoundary *>(fix)->set_callback(nullptr, nullptr);
+  try {
+    auto *lmp = static_cast<LAMMPS_NS::LAMMPS *>(handle);
+    if (!lmp->modify)
+      return;
+    auto *fix = lmp->modify->get_fix_by_id("lammpc_boundary");
+    if (fix == nullptr)
+      return;
+    auto *boundary = as_boundary(fix);
+    if (!boundary) {
+      set_boundary_error("fix id lammpc_boundary is not lammpc/boundary");
+      return;
+    }
+    if (boundary->in_step()) {
+      set_boundary_error("hard boundary cannot be disarmed from its callback");
+      return;
+    }
+    boundary->set_callback(nullptr, nullptr);
+  } catch (const std::exception &ex) {
+    set_boundary_error(ex.what());
+  } catch (...) {
+    set_boundary_error("hard boundary disarm failed");
+  }
 }
 
 const char *lammpc_embed_boundary_error(void) { return g_boundary_error; }

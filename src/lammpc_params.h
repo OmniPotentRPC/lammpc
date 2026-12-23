@@ -34,7 +34,16 @@ void lammpc_params_release(struct capn *arena);
 int lammpc_force_input_atom_count(ForceInput_ptr force_input, size_t *n_atoms,
                                   int *has_cell);
 
-/** Copy geometry into caller buffers, converting lengths to Angstrom. */
+/** Failures of `lammpc_force_input_copy_geometry()`. */
+enum {
+  LAMMPC_GEOMETRY_INVALID = -1,
+  LAMMPC_GEOMETRY_NONFINITE_POSITION = -2,
+  LAMMPC_GEOMETRY_NONFINITE_CELL = -3
+};
+
+/** Copy geometry into caller buffers, converting lengths to Angstrom. Returns
+ * 0, or one of the codes above with the buffers untouched. The finite checks
+ * apply to the converted values. */
 int lammpc_force_input_copy_geometry(ForceInput_ptr force_input,
                                      double *positions_ang,
                                      int *atomic_numbers, size_t atom_capacity,

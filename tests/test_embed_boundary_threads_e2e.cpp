@@ -24,15 +24,20 @@ static size_t write_flat(struct capn *arena, capn_ptr root_struct,
   return static_cast<size_t>(written);
 }
 
-static size_t make_config(unsigned char *dst, size_t dst_size) {
+static capn_text text_of(const char *value) {
+  return capn_text{static_cast<int>(std::strlen(value)),
+                   const_cast<char *>(value), nullptr};
+}
+
+static size_t make_config(const char *pair_style, const char *pair_coeff,
+                          unsigned char *dst, size_t dst_size) {
   struct capn arena;
   capn_init_malloc(&arena);
   struct capn_segment *seg = capn_root(&arena).seg;
 
   LammpsParams_ptr params = new_LammpsParams(seg);
   capn_ptr coeffs = capn_new_ptr_list(seg, 1);
-  capn_text coeff = {3, const_cast<char *>("* *"), nullptr};
-  assert_int_equal(capn_set_text(coeffs, 0, coeff), 0);
+  assert_int_equal(capn_set_text(coeffs, 0, text_of(pair_coeff)), 0);
   capn_list32 type_map = capn_new_list32(seg, 1);
   capn_set32(type_map, 0, 14);
   capn_list64 masses = capn_new_list64(seg, 1);
@@ -47,7 +52,7 @@ static size_t make_config(unsigned char *dst, size_t dst_size) {
   std::memset(&pview, 0, sizeof(pview));
   pview.unitsStyle = (capn_text){5, const_cast<char *>("metal"), nullptr};
   pview.atomStyle = (capn_text){6, const_cast<char *>("atomic"), nullptr};
-  pview.pairStyle = (capn_text){8, const_cast<char *>("zero 8.0"), nullptr};
+  pview.pairStyle = text_of(pair_style);
   pview.pairCoeffs = coeffs;
   pview.typeToAtomicNumber = type_map;
   pview.masses = masses;
@@ -110,7 +115,8 @@ static void test_independent_session_callbacks_are_thread_safe(void **state) {
   (void)state;
   unsigned char config[16384];
   unsigned char input[16384];
-  const size_t config_size = make_config(config, sizeof(config));
+  const size_t config_size =
+      make_config("zero 8.0", "* *", config, sizeof(config));
   const size_t input_size = make_force_input(input, sizeof(input));
   const size_t output_size =
       lammpc_potential_result_size_for_force_input(input, input_size);
@@ -172,9 +178,61 @@ static void test_independent_session_callbacks_are_thread_safe(void **state) {
   assert_int_equal(failures.load(), 0);
 }
 
+/* The raw-array calls of every thread share one LAMMPS instance. Each thread
+ * asks for its own dimer while one of them also replaces the instance, so a
+ * call that slipped in between would return a neighbour's energy. */
+static void test_raw_arrays_serialize_across_threads(void **state) {
+  (void)state;
+  unsigned char config[16384];
+  const size_t config_size =
+      make_config("lj/cut 10.0", "1 1 0.2 2.5", config, sizeof(config));
+  assert_int_equal(lammpc_configure(config, config_size), 0);
+
+  constexpr size_t thread_count = 4;
+  constexpr size_t cycles = 32;
+  std::atomic<size_t> ready{0};
+  std::atomic<bool> start{false};
+  std::atomic<size_t> failures{0};
+  std::vector<std::thread> threads;
+  threads.reserve(thread_count);
+  for (size_t thread = 0; thread < thread_count; ++thread) {
+    threads.emplace_back([&, thread] {
+      const double separation = 2.75 + 0.25 * static_cast<double>(thread);
+      const double positions[6] = {0.0, 0.0, 0.0, separation, 0.0, 0.0};
+      const int silicon[2] = {14, 14};
+      const double sr6 = std::pow(2.5 / separation, 6.0);
+      const double energy = 4.0 * 0.2 * (sr6 * sr6 - sr6) / kEvPerHartree;
+      const double force = 24.0 * 0.2 * (2.0 * sr6 * sr6 - sr6) / separation *
+                           kAngstromPerBohr / kEvPerHartree;
+      ++ready;
+      while (!start.load(std::memory_order_acquire))
+        std::this_thread::yield();
+      for (size_t cycle = 0; cycle < cycles; ++cycle) {
+        if (thread == 0 && lammpc_configure(config, config_size) != 0)
+          ++failures;
+        double forces[6] = {};
+        const LammpcResult result =
+            lammpc_energy_forces(2, positions, silicon, nullptr, 0, forces);
+        if (!result.ok || std::fabs(result.energy_h - energy) > 1e-13 ||
+            std::fabs(forces[3] - force) > 1e-13 ||
+            std::fabs(forces[0] + force) > 1e-13)
+          ++failures;
+      }
+    });
+  }
+  while (ready.load(std::memory_order_acquire) != thread_count)
+    std::this_thread::yield();
+  start.store(true, std::memory_order_release);
+  for (std::thread &thread : threads)
+    thread.join();
+  assert_int_equal(failures.load(), 0);
+  lammpc_finalize();
+}
+
 int main(void) {
   const struct CMUnitTest tests[] = {
       cmocka_unit_test(test_independent_session_callbacks_are_thread_safe),
+      cmocka_unit_test(test_raw_arrays_serialize_across_threads),
   };
   return cmocka_run_group_tests(tests, nullptr, nullptr);
 }

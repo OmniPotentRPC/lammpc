@@ -85,34 +85,34 @@ typedef struct LammpcNveObservation {
 } LammpcNveObservation;
 
 /**
- * @brief Legacy global-configuration entry point.
+ * @brief Set the default configuration from flat `LammpsParams` bytes.
  *
- * The current ABI uses session-scoped configuration only. This function keeps
- * its symbol for discovery. Both builds ignore both arguments and return -1.
- * The embed build stores a message saying that global parameters are not
- * supported in `lammpc_last_error()`. The stub build does not modify
- * `lammpc_last_error()`.
+ * The raw-array calls `lammpc_energy()`, `lammpc_energy_forces()` and
+ * `lammpc_energy_gradient()` evaluate with the default configuration.
+ * Sessions carry their own and never read it. A refused message leaves the
+ * current default in place.
+ *
+ * @return 0 on success or -1 on failure (see `lammpc_last_error()`). The stub
+ * build always returns -1.
  */
 int lammpc_set_params(const void *params_capnp,
                       size_t params_capnp_size_bytes);
 
 /**
- * @brief Apply a full `PotentialConfig`: the `lammps` union arm wins where it
- * differs from schema defaults. A set `common` overlay (CommonMethodSpec)
- * has no classical-force-field lowering; any set overlay field fails loudly
- * via `lammpc_last_error()`.
+ * @brief Set the default configuration from a full `PotentialConfig`.
+ *
+ * The contract is that of `lammpc_set_params()`. The `lammps` union arm wins
+ * where it differs from schema defaults. A set `common` overlay
+ * (CommonMethodSpec) has no classical-force-field lowering; any set overlay
+ * field fails loudly via `lammpc_last_error()`.
  */
 int lammpc_configure(const void *config_capnp,
                      size_t config_capnp_size_bytes);
 
 /**
- * @brief Legacy raw-array gradient entry point.
+ * @brief Energy and gradient from plain arrays, without a session.
  *
- * Positions use angstroms and gradients use Hartree/Bohr. Both the embed and
- * stub builds return `ok = 0` (the embed requires a session and stores an error
- * in `LammpcResult.message` and `lammpc_last_error()`, while the stub copies
- * its static unavailable message into `LammpcResult.message`); use
- * `lammpc_session_calculate_result()` instead.
+ * As `lammpc_energy_forces()`, with the opposite sign in the output buffer.
  */
 LammpcResult lammpc_energy_gradient(int n_atoms, const double *positions_ang,
                                     const int *atomic_numbers,
@@ -120,20 +120,34 @@ LammpcResult lammpc_energy_gradient(int n_atoms, const double *positions_ang,
                                     double *gradient_h_bohr);
 
 /**
- * @brief Legacy raw-array energy entry point.
+ * @brief Energy from plain arrays, without a session.
  *
- * Both the embed and stub builds return `ok = 0`; use
- * `lammpc_session_calculate_result()` instead.
+ * As `lammpc_energy_forces()` with a NULL output buffer.
  */
 LammpcResult lammpc_energy(int n_atoms, const double *positions_ang,
                            const int *atomic_numbers, const void *cell_ang,
                            size_t cell_len);
 
 /**
- * @brief Legacy raw-array force entry point.
+ * @brief Energy and forces from plain arrays, without a session.
  *
- * Positions use angstroms and forces use Hartree/Bohr. Both the embed and stub
- * builds return `ok = 0`; use `lammpc_session_calculate_result()` instead.
+ * Evaluates with the default configuration from `lammpc_configure()` or
+ * `lammpc_set_params()`, on one LAMMPS instance that the library keeps between
+ * calls. Concurrent calls wait for each other; use one session per thread to
+ * evaluate in parallel.
+ *
+ * @param n_atoms Number of atoms, at least 1.
+ * @param positions_ang `3 * n_atoms` coordinates in angstroms.
+ * @param atomic_numbers `n_atoms` atomic numbers, each listed in
+ * `typeToAtomicNumber`.
+ * @param cell_ang Nine row-major `double` entries of a restricted triclinic
+ * cell in angstroms, or NULL to pad a box around the atoms.
+ * @param cell_len 9 with a cell, 0 without one.
+ * @param forces_h_bohr `3 * n_atoms` forces in Hartree/Bohr, or NULL. Written
+ * only on success.
+ * @return `ok = 1` and the energy in Hartree, or `ok = 0` with the reason in
+ * `LammpcResult.message` and `lammpc_last_error()`. The stub build always
+ * returns `ok = 0` with its fixed unavailable message.
  */
 LammpcResult lammpc_energy_forces(int n_atoms, const double *positions_ang,
                                   const int *atomic_numbers,
@@ -393,22 +407,14 @@ const char *lammpc_version(void);
  *
  * In the embed build, session creation (`lammpc_session_create()`,
  * `lammpc_session_create_from_config()`), configuration
- * (`lammpc_configure()`, `lammpc_session_set_params()`,
- * `lammpc_session_configure()`), session and one-shot evaluation
- * (`lammpc_session_calculate_result()`, `lammpc_calculate_result()`,
- * `lammpc_calculate_result_from_config()`), MD, NVE, hard-boundary hook, and
+ * (`lammpc_set_params()`, `lammpc_configure()`,
+ * `lammpc_session_set_params()`, `lammpc_session_configure()`), session and
+ * one-shot evaluation (`lammpc_session_calculate_result()`,
+ * `lammpc_calculate_result()`, `lammpc_calculate_result_from_config()`),
+ * raw-array evaluation (`lammpc_energy()`, `lammpc_energy_forces()`,
+ * `lammpc_energy_gradient()`), MD, NVE, hard-boundary hook, and
  * `lammpc_session_integrate()` calls store a message here on failure and clear
  * it to an empty string on success.
- *
- * `lammpc_set_params()` and the legacy raw-array calls (`lammpc_energy()`,
- * `lammpc_energy_forces()`, `lammpc_energy_gradient()`) always fail in both
- * builds. In the embed build, each stores an error message here and never
- * clears it; the raw-array calls also copy the message into
- * `LammpcResult.message`. In the stub build, `lammpc_set_params()` returns -1
- * and produces no `LammpcResult`, while `lammpc_energy()`,
- * `lammpc_energy_forces()` and `lammpc_energy_gradient()` return `ok = 0` with
- * `LammpcResult.message` copied from the static unavailable string. Neither
- * stub path sets or clears `lammpc_last_error()`.
  *
  * `lammpc_hard_boundary_apply()`, `lammpc_capabilities_result()`,
  * `lammpc_abi_version()`, `lammpc_available()`,
@@ -429,7 +435,12 @@ int lammpc_abi_version(void);
 /** @brief 1 when the LAMMPS library is linked and usable. */
 int lammpc_available(void);
 
-/** @brief Release the owned LAMMPS runtime. */
+/**
+ * @brief Release the default configuration and its LAMMPS instance.
+ *
+ * Sessions stay valid. The raw-array calls fail until the next
+ * `lammpc_configure()` or `lammpc_set_params()`. A second call does nothing.
+ */
 void lammpc_finalize(void);
 
 /**

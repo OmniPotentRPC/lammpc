@@ -164,6 +164,32 @@ static size_t make_config(unsigned char *dst, size_t dst_size) {
   return make_lj_config("f f f", dst, dst_size);
 }
 
+/* Bare LammpsParams bytes for the pair of make_config(). */
+static size_t make_lj_params(unsigned char *dst, size_t dst_size) {
+  struct capn arena;
+  capn_init_malloc(&arena);
+  struct capn_segment *seg = capn_root(&arena).seg;
+  LammpsParams_ptr params = new_LammpsParams(seg);
+  capn_ptr coeffs = capn_new_ptr_list(seg, 1);
+  assert_int_equal(
+      capn_set_text(coeffs, 0, (capn_text){11, "1 1 0.2 2.5", NULL}), 0);
+  capn_list32 type_map = capn_new_list32(seg, 1);
+  capn_set32(type_map, 0, 29);
+  struct LammpsParams pview;
+  memset(&pview, 0, sizeof(pview));
+  pview.unitsStyle = (capn_text){5, "metal", NULL};
+  pview.atomStyle = (capn_text){6, "atomic", NULL};
+  pview.pairStyle = (capn_text){11, "lj/cut 10.0", NULL};
+  pview.pairCoeffs = coeffs;
+  pview.typeToAtomicNumber = type_map;
+  pview.newtonPair = 1;
+  pview.boundary = (capn_text){5, "f f f", NULL};
+  write_LammpsParams(&pview, params);
+  size_t written = write_flat(&arena, params.p, dst, dst_size);
+  capn_free(&arena);
+  return written;
+}
+
 static size_t make_step_positions_units(const double coordinates[6],
                                         const char *length_unit,
                                         const char *energy_unit,
@@ -728,29 +754,8 @@ static void test_one_shot_params_creation_failure_zeroes_size(void **state) {
 
 static void test_one_shot_params_size_zero_for_unsupported_units(void **state) {
   (void)state;
-  struct capn arena;
-  capn_init_malloc(&arena);
-  struct capn_segment *seg = capn_root(&arena).seg;
-  LammpsParams_ptr params = new_LammpsParams(seg);
-  capn_ptr coeffs = capn_new_ptr_list(seg, 1);
-  assert_int_equal(
-      capn_set_text(coeffs, 0, (capn_text){11, "1 1 0.2 2.5", NULL}), 0);
-  capn_list32 type_map = capn_new_list32(seg, 1);
-  capn_set32(type_map, 0, 29);
-  struct LammpsParams pview;
-  memset(&pview, 0, sizeof(pview));
-  pview.unitsStyle = (capn_text){5, "metal", NULL};
-  pview.atomStyle = (capn_text){6, "atomic", NULL};
-  pview.pairStyle = (capn_text){11, "lj/cut 10.0", NULL};
-  pview.pairCoeffs = coeffs;
-  pview.typeToAtomicNumber = type_map;
-  pview.newtonPair = 1;
-  pview.boundary = (capn_text){5, "f f f", NULL};
-  write_LammpsParams(&pview, params);
   unsigned char params_bytes[8192];
-  size_t params_size = write_flat(&arena, params.p, params_bytes,
-                                  sizeof(params_bytes));
-  capn_free(&arena);
+  size_t params_size = make_lj_params(params_bytes, sizeof(params_bytes));
 
   const double coordinates[6] = {0.0, 0.0, 0.0, 2.5, 0.0, 0.0};
   unsigned char step[4096];
@@ -1164,31 +1169,31 @@ static void test_early_returns_refresh_last_error(void **state) {
 
   assert_int_not_equal(lammpc_set_params(NULL, 0), 0);
   assert_non_null(strstr(lammpc_last_error(),
-                         "global params are not supported"));
+                         "invalid LammpsParams message"));
 
   assert_null(lammpc_session_create_from_config(NULL, 0));
   assert_non_null(strstr(lammpc_last_error(),
                          "PotentialConfig bytes are required"));
   assert_null(strstr(lammpc_last_error(),
-                     "global params are not supported"));
+                     "invalid LammpsParams message"));
 
   assert_int_not_equal(lammpc_set_params(NULL, 0), 0);
   assert_non_null(strstr(lammpc_last_error(),
-                         "global params are not supported"));
+                         "invalid LammpsParams message"));
   assert_int_not_equal(lammpc_session_set_params(NULL, NULL, 0), 0);
   assert_non_null(strstr(lammpc_last_error(),
                          "session_set_params requires a session"));
   assert_null(strstr(lammpc_last_error(),
-                     "global params are not supported"));
+                     "invalid LammpsParams message"));
 
   assert_int_not_equal(lammpc_set_params(NULL, 0), 0);
   assert_non_null(strstr(lammpc_last_error(),
-                         "global params are not supported"));
+                         "invalid LammpsParams message"));
   assert_int_not_equal(lammpc_session_configure(NULL, NULL, 0), 0);
   assert_non_null(strstr(lammpc_last_error(),
                          "session_configure requires a session"));
   assert_null(strstr(lammpc_last_error(),
-                     "global params are not supported"));
+                     "invalid LammpsParams message"));
 }
 
 static void test_calculate_result_null_refreshes_last_error(void **state) {
@@ -1196,7 +1201,7 @@ static void test_calculate_result_null_refreshes_last_error(void **state) {
 
   assert_int_not_equal(lammpc_set_params(NULL, 0), 0);
   assert_non_null(strstr(lammpc_last_error(),
-                         "global params are not supported"));
+                         "invalid LammpsParams message"));
 
   size_t out_size = 99;
   LammpcResult result = lammpc_session_calculate_result(NULL, NULL, 0, NULL, 0,
@@ -1204,27 +1209,24 @@ static void test_calculate_result_null_refreshes_last_error(void **state) {
   assert_int_equal(result.ok, 0);
   assert_non_null(strstr(result.message, "invalid arguments"));
   assert_non_null(strstr(lammpc_last_error(), "invalid arguments"));
-  assert_null(strstr(lammpc_last_error(), "global params are not supported"));
+  assert_null(strstr(lammpc_last_error(), "invalid LammpsParams message"));
   assert_int_equal(out_size, 99);
 
   assert_int_not_equal(lammpc_set_params(NULL, 0), 0);
   LammpcResult forces = lammpc_energy_forces(0, NULL, NULL, NULL, 0, NULL);
   assert_int_equal(forces.ok, 0);
-  assert_non_null(strstr(lammpc_last_error(),
-                         "raw-array calls need a session"));
-  assert_null(strstr(lammpc_last_error(), "global params are not supported"));
+  assert_non_null(strstr(lammpc_last_error(), "invalid arguments"));
+  assert_null(strstr(lammpc_last_error(), "invalid LammpsParams message"));
 
   assert_int_not_equal(lammpc_set_params(NULL, 0), 0);
   LammpcResult energy = lammpc_energy(0, NULL, NULL, NULL, 0);
   assert_int_equal(energy.ok, 0);
-  assert_non_null(strstr(lammpc_last_error(),
-                         "raw-array calls need a session"));
+  assert_non_null(strstr(lammpc_last_error(), "invalid arguments"));
 
   assert_int_not_equal(lammpc_set_params(NULL, 0), 0);
   LammpcResult gradient = lammpc_energy_gradient(0, NULL, NULL, NULL, 0, NULL);
   assert_int_equal(gradient.ok, 0);
-  assert_non_null(strstr(lammpc_last_error(),
-                         "raw-array calls need a session"));
+  assert_non_null(strstr(lammpc_last_error(), "invalid arguments"));
 
   unsigned char config[8192];
   size_t config_size = make_config(config, sizeof(config));
@@ -1234,7 +1236,7 @@ static void test_calculate_result_null_refreshes_last_error(void **state) {
   assert_int_equal(one_shot.ok, 0);
   assert_non_null(strstr(one_shot.message, "invalid arguments"));
   assert_non_null(strstr(lammpc_last_error(), "invalid arguments"));
-  assert_null(strstr(lammpc_last_error(), "global params are not supported"));
+  assert_null(strstr(lammpc_last_error(), "invalid LammpsParams message"));
 
   unsigned char step[4096];
   size_t step_size = make_step(3.0, step, sizeof(step));
@@ -1782,6 +1784,283 @@ static double lj_pair_energy(double epsilon, double sigma, double distance) {
   return 4.0 * epsilon * (sr6 * sr6 - sr6);
 }
 
+/* CODATA 2018. The raw-array calls report Hartree and Hartree/Bohr. */
+static const double kHartreeInEv = 27.211386245988;
+static const double kBohrInAngstrom = 0.529177210903;
+static const double kLjCutoff = 10.0;
+
+/* Unshifted lj/cut summed over every image pair inside the cutoff, straight
+ * from the definition: energy per cell in eV, forces in eV/Angstrom. A NULL
+ * box9 is the isolated cluster. */
+static double lj_lattice_sum(double epsilon, double sigma, const double *coords,
+                             int n_atoms, const double *box9, double *forces) {
+  const int images = box9 ? 3 : 0;
+  double energy = 0.0;
+  for (int i = 0; i < 3 * n_atoms; ++i)
+    forces[i] = 0.0;
+  for (int i = 0; i < n_atoms; ++i) {
+    for (int j = 0; j < n_atoms; ++j) {
+      for (int a = -images; a <= images; ++a) {
+        for (int b = -images; b <= images; ++b) {
+          for (int c = -images; c <= images; ++c) {
+            if (i == j && a == 0 && b == 0 && c == 0)
+              continue;
+            double d[3];
+            double r2 = 0.0;
+            for (int k = 0; k < 3; ++k) {
+              d[k] = coords[3 * i + k] - coords[3 * j + k];
+              if (box9)
+                d[k] -= a * box9[k] + b * box9[3 + k] + c * box9[6 + k];
+              r2 += d[k] * d[k];
+            }
+            if (r2 >= kLjCutoff * kLjCutoff)
+              continue;
+            const double r = sqrt(r2);
+            const double sr6 = pow(sigma / r, 6.0);
+            const double scale = 24.0 * epsilon * (2.0 * sr6 * sr6 - sr6) / r2;
+            energy += 0.5 * lj_pair_energy(epsilon, sigma, r);
+            for (int k = 0; k < 3; ++k)
+              forces[3 * i + k] += scale * d[k];
+          }
+        }
+      }
+    }
+  }
+  return energy;
+}
+
+/* The three raw-array calls against lj_lattice_sum(). At most 40 pair terms
+ * below 0.1 Hartree enter one number, so double rounding stays under
+ * 40 * 0.1 * 2^-52 * (a few operations per term) < 1e-13. */
+static void assert_raw_arrays_match(const char *context, double epsilon,
+                                    double sigma, const double *coords,
+                                    const int *z, int n_atoms,
+                                    const double *box9) {
+  const double tolerance = 1e-13;
+  const double to_atomic = kBohrInAngstrom / kHartreeInEv;
+  const size_t cell_len = box9 ? 9 : 0;
+  double expected_forces[9];
+  double forces[9];
+  double gradient[9];
+  assert_true(n_atoms <= 3);
+  const double expected = lj_lattice_sum(epsilon, sigma, coords, n_atoms, box9,
+                                         expected_forces) /
+                          kHartreeInEv;
+
+  const LammpcResult results[3] = {
+      lammpc_energy_forces(n_atoms, coords, z, box9, cell_len, forces),
+      lammpc_energy_gradient(n_atoms, coords, z, box9, cell_len, gradient),
+      lammpc_energy(n_atoms, coords, z, box9, cell_len),
+  };
+  for (int i = 0; i < 3; ++i) {
+    if (!results[i].ok)
+      fail_msg("%s call %d: %s", context, i, results[i].message);
+    assert_string_equal(results[i].message, "ok");
+    if (fabs(results[i].energy_h - expected) >= tolerance)
+      fail_msg("%s call %d energy %.17g, expected %.17g", context, i,
+               results[i].energy_h, expected);
+  }
+  assert_string_equal(lammpc_last_error(), "");
+  for (int i = 0; i < 3 * n_atoms; ++i) {
+    const double force = expected_forces[i] * to_atomic;
+    if (fabs(forces[i] - force) >= tolerance)
+      fail_msg("%s force %d %.17g, expected %.17g", context, i, forces[i],
+               force);
+    if (fabs(gradient[i] + force) >= tolerance)
+      fail_msg("%s gradient %d %.17g, expected %.17g", context, i, gradient[i],
+               -force);
+  }
+}
+
+static void test_raw_arrays_match_the_closed_form(void **state) {
+  (void)state;
+  unsigned char config[8192];
+  const size_t config_size = make_config(config, sizeof(config));
+  assert_int_equal(lammpc_configure(config, config_size), 0);
+  assert_string_equal(lammpc_last_error(), "");
+
+  const int copper[3] = {29, 29, 29};
+  const double separations[] = {2.6, 3.0, 4.5, 9.0, 10.5};
+  for (size_t i = 0; i < sizeof(separations) / sizeof(separations[0]); ++i) {
+    const double dimer[6] = {0.0, 0.0, 0.0, separations[i], 0.0, 0.0};
+    assert_raw_arrays_match("dimer", kEps, kSigma, dimer, copper, 2, NULL);
+  }
+  const double trimer[9] = {0.0, 0.0, 0.0, 2.9, 0.0, 0.0, 0.7, 2.6, 0.4};
+  assert_raw_arrays_match("trimer", kEps, kSigma, trimer, copper, 3, NULL);
+  assert_raw_arrays_match("back to a dimer", kEps, kSigma, trimer, copper, 2,
+                          NULL);
+  lammpc_finalize();
+}
+
+/* A cluster has no cell, so its LAMMPS box is padded by 50 Angstrom around the
+ * geometry that built it. A later geometry may lie anywhere else. */
+static void test_cluster_may_leave_its_first_box(void **state) {
+  (void)state;
+  unsigned char config[8192];
+  const size_t config_size = make_config(config, sizeof(config));
+  assert_int_equal(lammpc_configure(config, config_size), 0);
+  LammpcSession *session =
+      lammpc_session_create_from_config(config, config_size);
+  assert_non_null(session);
+
+  const int copper[2] = {29, 29};
+  /* Powers of two keep the separation exact after the shift. */
+  const double shifts[][3] = {
+      {0.0, 0.0, 0.0}, {512.0, -256.0, 128.0}, {0.0, 0.0, -64.0}};
+  for (size_t s = 0; s < sizeof(shifts) / sizeof(shifts[0]); ++s) {
+    double dimer[6] = {0.0, 0.0, 0.0, 3.0, 0.0, 0.0};
+    for (int i = 0; i < 6; ++i)
+      dimer[i] += shifts[s][i % 3];
+    assert_raw_arrays_match("moved cluster", kEps, kSigma, dimer, copper, 2,
+                            NULL);
+    unsigned char step[4096];
+    unsigned char out[4096];
+    const size_t step_size = make_step_positions(dimer, step, sizeof(step));
+    size_t written = 0;
+    const LammpcResult result = lammpc_session_calculate_result(
+        session, step, step_size, out, sizeof(out), &written);
+    if (!result.ok)
+      fail_msg("session, shift %zu: %s", s, result.message);
+    assert_true(fabs(result.energy_h * kHartreeInEv - lj_energy(3.0)) < 1e-12);
+  }
+  lammpc_session_destroy(session);
+  lammpc_finalize();
+}
+
+static void test_raw_arrays_sum_over_the_periodic_cell(void **state) {
+  (void)state;
+  unsigned char config[8192];
+  const size_t config_size = make_lj_config("p p p", config, sizeof(config));
+  assert_int_equal(lammpc_configure(config, config_size), 0);
+
+  const int copper[2] = {29, 29};
+  const double cube[9] = {8.0, 0.0, 0.0, 0.0, 8.0, 0.0, 0.0, 0.0, 8.0};
+  const double tilted[9] = {8.0, 0.0, 0.0, 1.0, 8.5, 0.0, 0.5, 0.25, 7.5};
+  const double s0[3] = {0.05, 0.10, 0.30};
+  const double s1[3] = {0.45, 0.20, 0.35};
+  double coords[6];
+  set_two_atom_positions(cube, s0, s1, coords);
+  assert_raw_arrays_match("cube", kEps, kSigma, coords, copper, 2, cube);
+  set_two_atom_positions(tilted, s0, s1, coords);
+  assert_raw_arrays_match("tilted cell", kEps, kSigma, coords, copper, 2,
+                          tilted);
+  lammpc_finalize();
+}
+
+static void assert_raw_arrays_unconfigured(void) {
+  const double coords[6] = {0.0, 0.0, 0.0, 3.0, 0.0, 0.0};
+  const int copper[2] = {29, 29};
+  double out[6];
+  for (int i = 0; i < 6; ++i)
+    out[i] = 7.25;
+  assert_failed_with(lammpc_energy_forces(2, coords, copper, NULL, 0, out),
+                     "no default configuration");
+  assert_failed_with(lammpc_energy_gradient(2, coords, copper, NULL, 0, out),
+                     "no default configuration");
+  assert_failed_with(lammpc_energy(2, coords, copper, NULL, 0),
+                     "no default configuration");
+  for (int i = 0; i < 6; ++i)
+    assert_true(out[i] == 7.25);
+}
+
+static void test_raw_arrays_follow_the_default_configuration(void **state) {
+  (void)state;
+  const double coords[6] = {0.0, 0.0, 0.0, 3.0, 0.0, 0.0};
+  const int copper[2] = {29, 29};
+  unsigned char params[8192];
+  unsigned char config[8192];
+  unsigned char refused[8192];
+  const size_t params_size = make_lj_params(params, sizeof(params));
+  const char *coeffs[] = {"1 1 0.5 2.2"};
+  const int type_z[] = {29};
+  const size_t config_size =
+      make_typed_config("lj/cut 10.0", coeffs, 1, type_z, 1, NULL, 0, NULL, 0,
+                        "f f f", config, sizeof(config));
+  const size_t refused_size =
+      make_lj_config_with_units("real", "f f f", refused, sizeof(refused));
+
+  lammpc_finalize();
+  assert_raw_arrays_unconfigured();
+
+  assert_int_equal(lammpc_set_params(params, params_size), 0);
+  assert_string_equal(lammpc_last_error(), "");
+  assert_raw_arrays_match("set_params", kEps, kSigma, coords, copper, 2, NULL);
+  assert_int_equal(lammpc_configure(config, config_size), 0);
+  assert_raw_arrays_match("configure", 0.5, 2.2, coords, copper, 2, NULL);
+
+  /* A refused configuration leaves the one in use alone. */
+  assert_int_equal(lammpc_configure(NULL, 0), -1);
+  assert_int_equal(lammpc_set_params(NULL, 0), -1);
+  assert_int_equal(lammpc_configure(refused, refused_size), -1);
+  assert_string_equal(lammpc_last_error(),
+                      "only unitsStyle=metal is supported");
+  assert_raw_arrays_match("after refusals", 0.5, 2.2, coords, copper, 2, NULL);
+
+  /* So does a session with its own configuration. */
+  LammpcSession *session = lammpc_session_create(params, params_size);
+  assert_non_null(session);
+  check_step(session, NULL, 0, 3.2);
+  assert_raw_arrays_match("beside a session", 0.5, 2.2, coords, copper, 2,
+                          NULL);
+  lammpc_session_destroy(session);
+
+  lammpc_finalize();
+  assert_raw_arrays_unconfigured();
+  lammpc_finalize();
+  assert_int_equal(lammpc_set_params(params, params_size), 0);
+  assert_raw_arrays_match("after finalize", kEps, kSigma, coords, copper, 2,
+                          NULL);
+  lammpc_finalize();
+}
+
+static void test_raw_arrays_reject_bad_input(void **state) {
+  (void)state;
+  unsigned char config[8192];
+  const size_t config_size = make_lj_config("p p p", config, sizeof(config));
+  assert_int_equal(lammpc_configure(config, config_size), 0);
+
+  const double coords[6] = {1.0, 1.0, 1.0, 4.0, 1.0, 1.0};
+  const double lost[6] = {1.0, 1.0, 1.0, nan(""), 1.0, 1.0};
+  const double box9[9] = {20.0, 0.0, 0.0, 0.0, 20.0, 0.0, 0.0, 0.0, 20.0};
+  const double open_box[9] = {20.0, 0.0, 0.0, 0.0, INFINITY, 0.0,
+                              0.0,  0.0, 20.0};
+  const int copper[2] = {29, 29};
+  const int unknown[2] = {29, 8};
+  double out[6];
+  for (int i = 0; i < 6; ++i)
+    out[i] = 7.25;
+
+  assert_failed_with(lammpc_energy_forces(0, coords, copper, NULL, 0, out),
+                     "invalid arguments");
+  assert_failed_with(lammpc_energy_forces(-2, coords, copper, NULL, 0, out),
+                     "invalid arguments");
+  assert_failed_with(lammpc_energy_forces(2, NULL, copper, NULL, 0, out),
+                     "invalid arguments");
+  assert_failed_with(lammpc_energy_forces(2, coords, NULL, NULL, 0, out),
+                     "invalid arguments");
+  assert_failed_with(lammpc_energy_forces(2, coords, copper, box9, 3, out),
+                     "cell_len");
+  assert_failed_with(lammpc_energy_forces(2, coords, copper, box9, 0, out),
+                     "cell_len");
+  assert_failed_with(lammpc_energy_forces(2, coords, copper, NULL, 9, out),
+                     "cell_len");
+  assert_failed_with(lammpc_energy_forces(2, lost, copper, box9, 9, out),
+                     "positions must be finite");
+  assert_failed_with(lammpc_energy_forces(2, coords, copper, open_box, 9, out),
+                     "cell entries must be finite");
+  assert_failed_with(lammpc_energy_forces(2, coords, unknown, box9, 9, out),
+                     "atomic number missing");
+  for (int i = 0; i < 6; ++i)
+    assert_true(out[i] == 7.25);
+
+  /* None of them costs the configuration, and forces are optional. */
+  assert_raw_arrays_match("after refusals", kEps, kSigma, coords, copper, 2,
+                          box9);
+  assert_int_equal(
+      lammpc_energy_forces(2, coords, copper, box9, 9, NULL).ok, 1);
+  lammpc_finalize();
+}
+
 static void test_reused_session_honors_atomic_numbers(void **state) {
   (void)state;
   const char *coeffs[] = {"1 1 1.0 1.0", "2 2 0.05 1.0", "1 2 0.2 1.0"};
@@ -1928,6 +2207,36 @@ static void test_nonfinite_cell_is_rejected(void **state) {
   assert_int_equal(inf_result.ok, 0);
   assert_non_null(strstr(inf_result.message, "finite"));
   assert_null(strstr(inf_result.message, "Expected floating point"));
+}
+
+static void test_nonfinite_positions_are_rejected(void **state) {
+  (void)state;
+  unsigned char config[8192];
+  const size_t config_size = make_config(config, sizeof(config));
+  const double lost[6] = {0.0, 0.0, 0.0, nan(""), 0.0, 0.0};
+  unsigned char step[4096];
+  const size_t step_size = make_step_positions(lost, step, sizeof(step));
+  LammpcSession *session =
+      lammpc_session_create_from_config(config, config_size);
+  assert_non_null(session);
+  assert_failed_with(
+      calculate_on_session(session, step, step_size, NULL, NULL, 0),
+      "positions must be finite");
+
+  const double point[6] = {0.0, 0.0, 0.0, 3.0, 0.0, 0.0};
+  const double normal[6] = {-1.0, 0.0, 0.0, 1.0, 0.0, 0.0};
+  const LammpcMdConfig controls = {
+      .time_step_ps = 0.001,
+      .thermal_energy_ev = 0.05,
+      .friction_per_ps = 0.0,
+      .seed = 7,
+      .coordinates = LAMMPC_PLANE_CARTESIAN,
+  };
+  assert_int_equal(lammpc_session_md_initialize(
+                       session, step, step_size, point, normal, 6, &controls),
+                   -1);
+  assert_string_equal(lammpc_last_error(), "positions must be finite");
+  lammpc_session_destroy(session);
 }
 
 static void test_failed_md_reinit_stops_later_steps(void **state) {
@@ -2209,10 +2518,16 @@ int main(void) {
       cmocka_unit_test(test_calculate_result_null_refreshes_last_error),
       cmocka_unit_test(test_overlay_rejected),
       cmocka_unit_test(test_extra_setup_cannot_change_atom_count),
+      cmocka_unit_test(test_raw_arrays_match_the_closed_form),
+      cmocka_unit_test(test_cluster_may_leave_its_first_box),
+      cmocka_unit_test(test_raw_arrays_sum_over_the_periodic_cell),
+      cmocka_unit_test(test_raw_arrays_follow_the_default_configuration),
+      cmocka_unit_test(test_raw_arrays_reject_bad_input),
       cmocka_unit_test(test_reused_session_honors_atomic_numbers),
       cmocka_unit_test(test_duplicate_atomic_number_uses_each_type),
       cmocka_unit_test(test_omitted_mass_uses_standard_weight),
       cmocka_unit_test(test_nonfinite_cell_is_rejected),
+      cmocka_unit_test(test_nonfinite_positions_are_rejected),
       cmocka_unit_test(test_failed_md_reinit_stops_later_steps),
       cmocka_unit_test(test_early_md_reinit_failure_stops_the_trajectory),
       cmocka_unit_test(test_huge_finite_normal_keeps_the_constraint),
