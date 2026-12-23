@@ -38,7 +38,8 @@ def _build_llms_full() -> str:
 
 
 def main() -> None:
-    version = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))["workspace"]["version"]
+    manifest = tomllib.loads((ROOT / "pixi.toml").read_text(encoding="utf-8"))
+    version = manifest["workspace"]["version"]
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--version", default=version, help="version label shown in the manual")
     parser.add_argument("--output", type=Path, required=True, help="HTML output directory")
