@@ -283,8 +283,10 @@ int lammpc_potential_result_write(double energy, const double *forces,
   for (size_t i = 0; i < force_count; ++i)
     capn_set64(force_list, (int)i, capn_from_f64(forces[i]));
 
+  /* The new struct reads as the schema's defaults, which are not all zero. */
   struct PotentialResult view;
-  memset(&view, 0, sizeof(view));
+  read_PotentialResult(&view, result);
+  view.forcesValid = force_count > 0;
   view.energy = energy;
   view.forces = force_list;
   if (stress_opt) {
@@ -297,7 +299,6 @@ int lammpc_potential_result_write(double energy, const double *forces,
       capn_set64(stress_list, i, capn_from_f64(stress_opt[i]));
     view.stress = stress_list;
   }
-  view.embedMdPropsSkipped = 1;
   write_PotentialResult(&view, result);
   if (capn_setp(capn_root(&arena), 0, result.p) != 0) {
     capn_free(&arena);

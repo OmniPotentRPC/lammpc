@@ -254,6 +254,38 @@ static void test_reader_returns_default_true_flags(void **state) {
   capn_free(&arena);
 }
 
+/* The schema's defaults are forces that are valid, one force evaluation, and
+ * molecular-dynamics properties that were skipped. */
+static void test_result_states_which_forces_it_holds(void **state) {
+  (void)state;
+  const double forces[6] = {0.1, 0.2, 0.3, -0.1, -0.2, -0.3};
+  const double stress[9] = {1.0, 0.1, 0.2, 0.1, 2.0, 0.3, 0.2, 0.3, 3.0};
+  const size_t counts[3] = {6, 6, 0};
+  const double *const stresses[3] = {NULL, stress, NULL};
+  for (size_t r = 0; r < 3; ++r) {
+    unsigned char buf[1024];
+    size_t wrote = 0;
+    assert_int_equal(lammpc_potential_result_write(-1.5, forces, counts[r],
+                                                   stresses[r], buf,
+                                                   sizeof(buf), &wrote),
+                     0);
+    struct capn arena;
+    assert_int_equal(capn_init_mem(&arena, buf, wrote, 0), 0);
+    PotentialResult_ptr result;
+    result.p = capn_getp(capn_root(&arena), 0, 1);
+    struct PotentialResult view;
+    read_PotentialResult(&view, result);
+    capn_resolve(&view.forces.p);
+    assert_int_equal(view.forces.p.type == CAPN_LIST ? view.forces.p.len : 0,
+                     counts[r]);
+    assert_int_equal(view.forcesValid, counts[r] > 0);
+    assert_int_equal(view.forceEvalCount, 1);
+    assert_int_equal(view.embedMdPropsSkipped, 1);
+    assert_int_equal(view.componentsValid, 0);
+    capn_free(&arena);
+  }
+}
+
 static void test_potential_result_write_failures_keep_required_size(
     void **state) {
   (void)state;
@@ -352,6 +384,7 @@ int main(void) {
       cmocka_unit_test(test_lammps_params_decode),
       cmocka_unit_test(test_potential_result_write_and_read),
       cmocka_unit_test(test_reader_returns_default_true_flags),
+      cmocka_unit_test(test_result_states_which_forces_it_holds),
       cmocka_unit_test(test_potential_result_write_failures_keep_required_size),
       cmocka_unit_test(test_force_input_empty_energy_unit_uses_default_ev),
   };
