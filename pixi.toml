@@ -21,8 +21,19 @@ test-stub = { cmd = "meson setup build -Dwith_tests=true && meson compile -C bui
 test-stub-sanitize = { cmd = "meson setup build-sanitize -Dwith_tests=true -Db_sanitize=address,undefined -Db_lundef=false && meson compile -C build-sanitize && ASAN_OPTIONS=detect_leaks=0 meson test -C build-sanitize --print-errorlogs", description = "Stub suite under ASan/UBSan" }
 docs = { cmd = "rm -rf build-docs && doxygen Doxyfile && python scripts/check_doc_links.py", description = "Build API documentation and check documentation links" }
 
+[feature.docs.dependencies]
+emacs = ">=30"
+python = ">=3.12"
+
+[feature.docs.pypi-dependencies]
+meerkat-stats = { git = "https://github.com/TurtleTech-ehf/meerkat", tag = "v0.10.0", extras = ["site"] }
+
+[feature.docs.tasks]
+docbld = "sphinx-build -W --keep-going docs/source docs/build"
+
 [environments]
 embed = { features = ["embed"] }
+docs = { features = ["docs"], no-default-feature = true }
 
 [feature.embed]
 platforms = ["linux-64"]

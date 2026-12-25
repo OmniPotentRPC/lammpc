@@ -24,7 +24,7 @@ under `docs/orgmode/`.
 | Hard boundary host callback ABI | [Hard boundary ABI](docs/orgmode/hard-boundary.org) |
 | Unconstrained NVE integration | [Unconstrained NVE](docs/orgmode/unconstrained-nve.org) |
 
-Build the Org-mode Sphinx HTML manual with `uv run --script docs/build.py --output build-docs/site`.
+`pixi run -e docs docbld` builds the manual into `docs/build/`.
 The generated Doxygen reference is built from `include/lammpc.h`,
 `include/lammpc_boundary.h`, and `include/lammpc_features.h`.
 
