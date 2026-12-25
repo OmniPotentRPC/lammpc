@@ -8,12 +8,7 @@ skip_untracked = false
 branch_whitelist = ["main", "release/**"]
 
 pre_bump_hooks = [
-    "python3 scripts/set_version.py {{version}}",
-    "uvx towncrier build --yes --version {{version}}",
-]
-
-post_bump_hooks = [
-    "git --no-pager show --stat HEAD",
+  "uv run -q https://raw.githubusercontent.com/stackhands/.github/3a6e71bfc27ba019d768fbd91511a2feb149cd07/tools/release/prepare.py {{version}}",
 ]
 
 [commit_types]

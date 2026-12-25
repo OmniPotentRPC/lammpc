@@ -191,12 +191,6 @@ if get_option('with_tests')
     args: [files('tools/extract_howto_c_snippets.py'), '--self-test'],
     suite: ['stub', 'docs'],
   )
-  test(
-    'release-files',
-    python,
-    args: [files('scripts/set_version.py')],
-    suite: ['stub', 'docs'],
-  )
   docs_cc_args = []
   foreach c : cc.cmd_array()
     docs_cc_args += ['--cc', c]
